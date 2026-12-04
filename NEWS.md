@@ -1,3 +1,38 @@
+# margEVT 0.7.0
+
+## New features
+
+- Formula interface for `fit_nhpp()`, in the style of gamlss: the first
+  argument may be a formula for the location, with `data`, and one-sided
+  formulas `scale`, `shape` and `free` for the other parameters, e.g.
+  `fit_nhpp(prec ~ cos1 + sen1 + MEI, data = d, threshold = u,
+  scale = ~ MEI, free = ~ cos1 + sen1)`. Terms are column names of `data`
+  (`.` expands to all columns except the response; intercepts are always
+  kept). The response may have any name: it is stored in the fit
+  (`response`, `formula`), and `marginalize()`, the bootstrap functions,
+  `refit_nhpp()` and `backtest()` accept new data with that column. The
+  character interface (`loc_vars`, `scale_vars`, `shape_vars`, `free_vars`)
+  is unchanged and gives identical fits; `fit_nhpp(data = d, ...)` also
+  works without a formula.
+
+## Data and documentation
+
+- New dataset `sp_mirante`: daily weather at the INMET station A701
+  (Sao Paulo - Mirante de Santana), 2006-2025, built with the rmet package,
+  with the monthly MEI.v2 attached.
+- New vignette `vignette("case-study")`: a complete analysis of extreme
+  daily rainfall in Sao Paulo (declustering, adaptive LASSO with the formula
+  interface, stability of the selection, diagnostics, ENSO scenarios,
+  marginal levels under approaches B and C, rarity of the largest days,
+  covariate-law ensembles, horizon risk, design life levels, bootstrap and
+  walk-forward validation). It is precomputed from `case-study.Rmd.orig`.
+- `Depends: R (>= 3.5.0)` (serialized data) and `LazyData: true`.
+
+## Bug fixes
+
+- `plot(fit, type = "fitted")` no longer clips the x-axis label of the
+  panels.
+
 # margEVT 0.6.0
 
 ## Estimation
