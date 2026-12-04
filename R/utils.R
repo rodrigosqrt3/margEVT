@@ -101,6 +101,12 @@
   parallel::parLapply(cl, X, FUN)
 }
 
+# Default for NULL (base R has it only from 4.4.0).
+`%||%` <- function(x, y) if (is.null(x)) y else x
+
+# NULL for an empty vector, the vector itself otherwise.
+.null_if_empty <- function(x) if (length(x) == 0L) NULL else x
+
 .penalized_parameter_indices <- function(fit) {
   dm <- fit$dm
   if (is.null(dm) || is.null(dm$X_mu) || is.null(dm$X_sigma) || is.null(dm$X_xi))

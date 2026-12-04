@@ -21,6 +21,13 @@ test_that("horizon_risk() returns a printable and plottable nhpp_horizon", {
   bad <- hr
   attr(bad, "cumulative") <- NULL
   expect_error(plot(bad), "no cumulative")
+  # singular and plural headers, with and without the trajectory count
+  one <- hr
+  attr(one, "horizon") <- 1L
+  attr(one, "n_trajectories") <- NULL
+  expect_match(capture.output(print(one))[1L], "horizon of 1 year$")
+  attr(one, "n_trajectories") <- 3L
+  expect_match(capture.output(print(one))[1L], "1 year \\(3 trajectories\\)")
 })
 
 test_that("print.nhpp_boot shows both tables and the bootstrap settings", {
@@ -40,6 +47,9 @@ test_that("print.nhpp_boot shows both tables and the bootstrap settings", {
   expect_true(any(grepl("mu.x", out)))
   b$rl <- NULL
   expect_false(any(grepl("Return levels", capture.output(print(b)))))
+  b$rl <- rl
+  attr(b, "info") <- NULL
+  expect_true(any(grepl("approach \\?", capture.output(print(b)))))
 })
 
 test_that("bootstrap_nhpp() returns an nhpp_boot object", {
@@ -71,6 +81,10 @@ test_that("print.nhpp_backtest hides the legacy alias columns", {
   out <- capture.output(print(bt))
   expect_true(any(grepl("Kolmogorov", out)))
   expect_false(any(grepl("calibrated", out)))
+  bt$results <- data.frame(year = 2011L)
+  expect_match(capture.output(print(bt))[1L], "1 validation year$")
+  bt$results <- NULL
+  expect_match(capture.output(print(bt))[1L], "0 validation years")
 })
 
 test_that("print.nhpp_var_generator reports deterministic and derived parts", {
@@ -83,6 +97,9 @@ test_that("print.nhpp_var_generator reports deterministic and derived parts", {
   expect_true(any(grepl("Deterministic   : h", out)))
   expect_true(any(grepl("1 harmonic,", out)))
   expect_true(any(grepl("lead of 3 observations", out)))
+  gen$derive_lead <- 0L
+  out <- capture.output(print(gen))
+  expect_true(any(grepl("built by `derive`$", out)))
 })
 
 test_that("print.nhpp_var_generator summarises the generator", {

@@ -101,7 +101,7 @@ print.nhpp_boot <- function(x, digits = 5L, ...) {
   cat("\n")
   if (!is.null(x$rl)) {
     cat(sprintf("\nReturn levels (approach %s):\n",
-                if (is.null(info)) "?" else info$approach))
+                info$approach %||% "?"))
     print(x$rl, digits = digits, row.names = FALSE)
   }
   cat("\nCoefficients:\n")
@@ -137,7 +137,7 @@ print.nhpp_boot <- function(x, digits = 5L, ...) {
 #'
 #' @export
 print.nhpp_backtest <- function(x, ...) {
-  n_years <- if (is.null(x$results)) 0L else nrow(x$results)
+  n_years <- NROW(x$results)
   cat(sprintf("Walk-forward backtest: %d validation year%s\n", n_years,
               if (n_years == 1L) "" else "s"))
   if (!is.null(x$binom_tests)) {

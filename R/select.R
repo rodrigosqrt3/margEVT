@@ -80,10 +80,11 @@
     scale_xi    <- if (length(g_xi)    > 0L) sqrt(mean(g_xi^2))    else scale_mu
 
     if (!is.finite(scale_mu) || scale_mu == 0) scale_mu <- 1
-    ratio_sigma <- if (is.finite(scale_sigma) && scale_sigma > 0)
-      scale_sigma / scale_mu else 1
-    ratio_xi <- if (is.finite(scale_xi) && scale_xi > 0)
-      scale_xi / scale_mu else 1
+    # ratio to the location block, or 1 when the block's score is zero or
+    # not finite
+    block_ratio <- function(s) if (is.finite(s) && s > 0) s / scale_mu else 1
+    ratio_sigma <- block_ratio(scale_sigma)
+    ratio_xi    <- block_ratio(scale_xi)
   }
 
   if (verbose)

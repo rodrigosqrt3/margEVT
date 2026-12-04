@@ -56,7 +56,7 @@ predict_params <- function(fit, newdata = NULL, operational = TRUE) {
   dm  <- fit$dm
   par <- if (operational && !is.null(fit$par_oper)) fit$par_oper else fit$par
   if (operational && is.null(fit$par_oper)) {
-    tol <- if (is.null(fit$active_tol)) 1e-2 else fit$active_tol
+    tol <- fit$active_tol %||% 1e-2
     pen_idx <- .penalized_parameter_indices(fit)
     if (length(pen_idx) > 0L)
       par[pen_idx[abs(par[pen_idx]) < tol]] <- 0

@@ -263,3 +263,23 @@ test_that("RNG streams are reproducible, independent and seed-preserving", {
   expect_false(exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE))
   assign(".Random.seed", old, envir = .GlobalEnv)
 })
+
+test_that("penalized parameter indices include the shape block only when penalized", {
+  df <- data.frame(y = 1:10, x = stats::rnorm(10), t = (1:10) / 10)
+  dm <- build_design_matrices(df, loc_vars = "x", shape_vars = "t")
+  idx_no  <- margEVT:::.penalized_parameter_indices(list(dm = dm))
+  idx_yes <- margEVT:::.penalized_parameter_indices(
+    list(dm = dm, penalize_shape = TRUE))
+  shape_idx <- ncol(dm$X_mu) + ncol(dm$X_sigma) + dm$idx_pen_xi
+  expect_false(any(shape_idx %in% idx_no))
+  expect_setequal(idx_yes, c(idx_no, shape_idx))
+  expect_null(margEVT:::.penalized_parameter_indices(list()))
+})
+
+test_that("%||% and .null_if_empty supply defaults", {
+  `%||%` <- margEVT:::`%||%`
+  expect_identical(NULL %||% 2, 2)
+  expect_identical(1 %||% 2, 1)
+  expect_null(margEVT:::.null_if_empty(character(0L)))
+  expect_identical(margEVT:::.null_if_empty("a"), "a")
+})

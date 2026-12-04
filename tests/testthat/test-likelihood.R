@@ -153,6 +153,10 @@ test_that(".objective_factory caches and flags the support barrier", {
   expect_identical(obj$fn(par), obj$fn(par))
   expect_length(obj$gr(par), 3L)
   expect_equal(obj$fn(c(15, log(3), -5)), 1e9)
+  # the gradient call caches the barrier value too, and fn reuses it
+  bad <- c(15, log(3), -4)
+  obj$gr(bad)
+  expect_equal(obj$fn(bad), 1e9)
 })
 
 test_that(".kkt_violation uses the subgradient at zero and rejects non-finite input", {

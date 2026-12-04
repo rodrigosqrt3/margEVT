@@ -122,7 +122,7 @@ build_cov_annual <- function(fit, cov_vals = list(), n_obs = NULL,
     ))
 
   n_obs <- if (is.null(n_obs)) {
-    as.integer(round(if (is.null(fit$obs_per_year)) 365.25 else fit$obs_per_year))
+    as.integer(round(fit$obs_per_year %||% 365.25))
   } else as.integer(n_obs)
   if (!is.finite(n_obs) || n_obs < 1L)
     stop("build_cov_annual: `n_obs` must be a positive integer.")

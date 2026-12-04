@@ -29,12 +29,19 @@ fit_nhpp(
   scaling = c("auto", "none"),
   refit = FALSE,
   solver = c("bfgs", "newton"),
-  verbose = TRUE
+  verbose = TRUE,
+  data = NULL,
+  scale = NULL,
+  shape = NULL,
+  free = NULL
 )
 }
 \arguments{
-\item{df}{A data frame containing the response and all covariates.
-Must have a column named \code{y} (the observations).}
+\item{df}{Either a data frame containing the response and all covariates,
+with a column named \code{y} (the observations), or a model formula
+for the location parameter, such as \code{prec ~ cos1 + sen1 + MEI},
+used together with \code{data}, \code{scale}, \code{shape} and
+\code{free} (formula interface, see Details).}
 
 \item{threshold}{Numeric scalar. The extreme value threshold u.}
 
@@ -144,6 +151,18 @@ reproduces results of earlier versions.}
 
 \item{verbose}{Logical. Print progress during BIC grid search and
 convergence warnings. Default \code{TRUE}.}
+
+\item{data}{Data frame for the formula interface. The response may have
+any column name; a column named \code{y} is only allowed when it is the
+response.}
+
+\item{scale, shape}{One-sided formulas for the log-scale and shape
+parameters in the formula interface, e.g. \code{~ MEI + TSA};
+\code{NULL} (default) or \code{~ 1} for a stationary parameter.}
+
+\item{free}{One-sided formula (or character vector) of covariates that are
+never penalized, e.g. \code{~ cos1 + sen1}; they must appear in the
+location, scale or shape formula.}
 }
 \value{
 An object of class \code{nhpp_fit}. Besides the smooth optimizer
@@ -170,6 +189,17 @@ must have a near-zero gradient, while penalized coordinates numerically at
 zero must satisfy the subgradient condition. The violation is scaled by
 the number of exceedances and compared with \code{grad_tol}.
 
+\strong{Formula interface.} \code{fit_nhpp(prec ~ cos1 + sen1 + MEI,
+data = d, threshold = u, scale = ~ MEI, free = ~ cos1 + sen1)} is
+equivalent to the character interface with \code{loc_vars = c("cos1",
+"sen1", "MEI")}, \code{scale_vars = "MEI"} and \code{free_vars =
+c("cos1", "sen1")}. Terms must be column names of \code{data} (create
+transformed or interaction columns first); \code{.} stands for every
+column except the response, and intercepts are always included. The
+response name is stored in the fit, so later calls such as
+\code{marginalize()}, the bootstrap functions, \code{refit_nhpp()} and
+\code{backtest()} accept data with the original response column.
+
 When \code{lambda = "bic"}, the regularization path is evaluated on a
 coarse grid followed by a refined grid around the provisional optimum (or
 on a user-supplied \code{lambda_grid}). The returned model is the path
@@ -186,6 +216,11 @@ df$y <- 10 + 2 * df$x1 + rexp(n, 1 / 3)
 fit0 <- fit_nhpp(df, threshold = 18, loc_vars = c("x1", "x2"),
                  penalty = "none", verbose = FALSE)
 coef(fit0)
+
+# The same model with the formula interface
+fit0f <- fit_nhpp(y ~ x1 + x2, data = df, threshold = 18,
+                  penalty = "none", verbose = FALSE)
+all.equal(coef(fit0), coef(fit0f))
 
 \donttest{
 # Adaptive LASSO with BIC-selected penalty

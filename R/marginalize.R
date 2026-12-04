@@ -415,6 +415,7 @@ marginalize <- function(fit, data,
     stop("marginalize: `fit` must be an nhpp_fit object.")
   if (!is.data.frame(data))
     stop("marginalize: `data` must be a data frame.")
+  data <- .with_response(fit, data)
   if (!"y" %in% names(data) || !is.numeric(data$y) ||
       all(!is.finite(data$y)))
     stop("marginalize: `data$y` must contain at least one finite numeric value.")
@@ -440,7 +441,7 @@ marginalize <- function(fit, data,
   }
   fixed <- .validate_fixed(fixed)
 
-  inherited_obs <- if (is.null(fit$obs_per_year)) 365.25 else fit$obs_per_year
+  inherited_obs <- fit$obs_per_year %||% 365.25
   n_obs  <- if (is.null(n_obs)) as.integer(round(inherited_obs)) else
     as.integer(n_obs)
   if (!is.finite(n_obs) || n_obs < 1L)

@@ -31,7 +31,8 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
                          shape_lower = -Inf, shape_at_bound = FALSE,
                          scaling = "none", refit = FALSE,
                          par_penalized = NULL, active_set = NULL,
-                         call = NULL, solver = "bfgs") {
+                         call = NULL, solver = "bfgs",
+                         response = "y", formula = NULL) {
   structure(
     list(
       par             = par,
@@ -67,7 +68,9 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
       par_penalized   = par_penalized,
       active_set      = active_set,
       call            = call,
-      solver          = solver
+      solver          = solver,
+      response        = response,
+      formula         = formula
     ),
     class = "nhpp_fit"
   )
@@ -337,7 +340,7 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
     } else {
       res2 <- if (at_bound(init)) run_bounded(start2) else run_active(start2)
       if (!ok(res2))
-        res3 <- run_bounded(if (!is.null(res2)) res2$par else start2)
+        res3 <- run_bounded(res2$par %||% start2)
     }
   }
   attempts <- Filter(Negate(is.null), list(res1, res2, res3))
@@ -429,14 +432,28 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
 #' zero must satisfy the subgradient condition. The violation is scaled by
 #' the number of exceedances and compared with \code{grad_tol}.
 #'
+#' \strong{Formula interface.} \code{fit_nhpp(prec ~ cos1 + sen1 + MEI,
+#' data = d, threshold = u, scale = ~ MEI, free = ~ cos1 + sen1)} is
+#' equivalent to the character interface with \code{loc_vars = c("cos1",
+#' "sen1", "MEI")}, \code{scale_vars = "MEI"} and \code{free_vars =
+#' c("cos1", "sen1")}. Terms must be column names of \code{data} (create
+#' transformed or interaction columns first); \code{.} stands for every
+#' column except the response, and intercepts are always included. The
+#' response name is stored in the fit, so later calls such as
+#' \code{marginalize()}, the bootstrap functions, \code{refit_nhpp()} and
+#' \code{backtest()} accept data with the original response column.
+#'
 #' When \code{lambda = "bic"}, the regularization path is evaluated on a
 #' coarse grid followed by a refined grid around the provisional optimum (or
 #' on a user-supplied \code{lambda_grid}). The returned model is the path
 #' solution at the selected penalty, so the reported fit is exactly the one
 #' scored by the BIC.
 #'
-#' @param df A data frame containing the response and all covariates.
-#'   Must have a column named \code{y} (the observations).
+#' @param df Either a data frame containing the response and all covariates,
+#'   with a column named \code{y} (the observations), or a model formula
+#'   for the location parameter, such as \code{prec ~ cos1 + sen1 + MEI},
+#'   used together with \code{data}, \code{scale}, \code{shape} and
+#'   \code{free} (formula interface, see Details).
 #' @param threshold Numeric scalar. The extreme value threshold u.
 #' @param loc_vars Character vector of covariate names for the location
 #'   parameter. \code{NULL} for stationary location.
@@ -522,6 +539,15 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
 #'   reproduces results of earlier versions.
 #' @param verbose Logical. Print progress during BIC grid search and
 #'   convergence warnings. Default \code{TRUE}.
+#' @param data Data frame for the formula interface. The response may have
+#'   any column name; a column named \code{y} is only allowed when it is the
+#'   response.
+#' @param scale,shape One-sided formulas for the log-scale and shape
+#'   parameters in the formula interface, e.g. \code{~ MEI + TSA};
+#'   \code{NULL} (default) or \code{~ 1} for a stationary parameter.
+#' @param free One-sided formula (or character vector) of covariates that are
+#'   never penalized, e.g. \code{~ cos1 + sen1}; they must appear in the
+#'   location, scale or shape formula.
 #'
 #' @return An object of class \code{nhpp_fit}. Besides the smooth optimizer
 #'   solution (\code{par}) and the operational activity-thresholded solution
@@ -546,6 +572,11 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
 #' fit0 <- fit_nhpp(df, threshold = 18, loc_vars = c("x1", "x2"),
 #'                  penalty = "none", verbose = FALSE)
 #' coef(fit0)
+#'
+#' # The same model with the formula interface
+#' fit0f <- fit_nhpp(y ~ x1 + x2, data = df, threshold = 18,
+#'                   penalty = "none", verbose = FALSE)
+#' all.equal(coef(fit0), coef(fit0f))
 #'
 #' \donttest{
 #' # Adaptive LASSO with BIC-selected penalty
@@ -579,9 +610,46 @@ fit_nhpp <- function(df, threshold,
                      scaling         = c("auto", "none"),
                      refit           = FALSE,
                      solver          = c("bfgs", "newton"),
-                     verbose         = TRUE) {
+                     verbose         = TRUE,
+                     data            = NULL,
+                     scale           = NULL,
+                     shape           = NULL,
+                     free            = NULL) {
 
   call <- match.call()
+
+  # ---- formula interface -------------------------------------------------------
+  formula_info <- NULL
+  if (missing(df)) {
+    if (is.null(data))
+      stop("fit_nhpp: supply a formula and `data`, or a data frame.")
+    df <- data
+  }
+  if (!inherits(df, "formula") && is.character(free) && is.null(free_vars)) {
+    # Before 0.7.0, `free = ` partially matched `free_vars`; keep that working.
+    free_vars <- free
+    free <- NULL
+  }
+  if (is.character(free)) free <- stats::reformulate(free)
+  if (inherits(df, "formula")) {
+    if (!is.null(loc_vars) || !is.null(scale_vars) || !is.null(shape_vars) ||
+        !is.null(free_vars))
+      stop(paste0("fit_nhpp: use either the formula interface (formula, ",
+                  "`scale`, `shape`, `free`) or `loc_vars`, `scale_vars`, ",
+                  "`shape_vars` and `free_vars`, not both."))
+    formula_info <- .parse_nhpp_formula(df, data, scale, shape, free)
+    df         <- formula_info$df
+    loc_vars   <- formula_info$loc_vars
+    scale_vars <- formula_info$scale_vars
+    shape_vars <- formula_info$shape_vars
+    free_vars  <- formula_info$free_vars
+  } else if (!is.null(scale) || !is.null(shape) || !is.null(free)) {
+    stop(paste0("fit_nhpp: `scale`, `shape` and `free` belong to the formula ",
+                "interface, e.g. fit_nhpp(y ~ x1, data = d, threshold = u, ",
+                "scale = ~ x1); with a data frame use `scale_vars`, ",
+                "`shape_vars` and `free_vars`."))
+  }
+
   solver <- match.arg(solver)
   if (!is.data.frame(df))
     stop("fit_nhpp: `df` must be a data frame.")
@@ -825,8 +893,7 @@ fit_nhpp <- function(df, threshold,
                          grad_tol        = grad_tol,
                          active_tol      = active_tol,
                          shape_lower     = shape_lower,
-                         parscale        = if (is.null(parscale)) NULL else
-                           parscale[keep],
+                         parscale        = parscale[keep],
                          solver          = solver)
     par_penalized <- par_hat
     par_hat <- stats::setNames(numeric(length(par_hat)), par_names)
@@ -890,7 +957,9 @@ fit_nhpp <- function(df, threshold,
     par_penalized   = par_penalized,
     active_set      = active_set,
     call            = call,
-    solver          = solver
+    solver          = solver,
+    response        = if (is.null(formula_info)) "y" else formula_info$response,
+    formula         = if (is.null(formula_info)) NULL else formula_info$formula
   )
 }
 
@@ -936,7 +1005,7 @@ print.nhpp_fit <- function(x, ...) {
   cat(sprintf("  nllh (raw)   : %.4f\n",  x$nllh_raw))
   cat(sprintf("  nllh (pen)   : %.4f\n",  x$nllh_pen))
   cat(sprintf("  obs/year     : %.2f\n",  x$obs_per_year))
-  tol    <- if (is.null(x$active_tol)) 1e-2 else x$active_tol
+  tol    <- x$active_tol %||% 1e-2
   active <- x$par[.active_parameter_mask(x, tol)]
   cat(sprintf("  Active params: %d of %d\n", length(active), length(x$par)))
   cat("  Coefficients (non-zero):\n")

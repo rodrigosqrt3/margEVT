@@ -347,11 +347,12 @@
   v <- drop(bmap$A %*% par[S])
   if (!any(v - bmap$lower < 1e-7))
     return(.kkt_violation(par, grad_total, pv, active_tol, eps_l1))
+  # The location and scale intercepts are never in the shape block, so
+  # `other` is never empty.
   other <- setdiff(seq_along(par), S)
-  v_other <- if (length(other))
-    .kkt_violation(par[other], grad_total[other],
-                   list(lam = pv$lam[other], alp = pv$alp[other]),
-                   active_tol, eps_l1) else 0
+  v_other <- .kkt_violation(par[other], grad_total[other],
+                            list(lam = pv$lam[other], alp = pv$alp[other]),
+                            active_tol, eps_l1)
   max(v_other, .shape_kkt(par, grad_total, pv, active_tol, bmap, eps_l1)$violation)
 }
 

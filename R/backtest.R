@@ -141,6 +141,7 @@ backtest <- function(fit, data, varname,
     stop("backtest: `fit` must be an nhpp_fit object.")
   if (!is.data.frame(data))
     stop("backtest: `data` must be a data frame.")
+  data <- .with_response(fit, data)
   if (!varname %in% names(data))
     stop(sprintf("backtest: column '%s' not found in data.", varname))
   if (!year_col %in% names(data))
@@ -172,7 +173,7 @@ backtest <- function(fit, data, varname,
        !trend_col %in% model_cols))
     stop("backtest: `trend_col` must name a covariate of the fitted model.")
 
-  inherited_obs <- if (is.null(fit$obs_per_year)) 365.25 else fit$obs_per_year
+  inherited_obs <- fit$obs_per_year %||% 365.25
   n_obs        <- if (is.null(n_obs)) as.integer(round(inherited_obs)) else
     as.integer(n_obs)
   if (!is.finite(n_obs) || n_obs < 1L)
@@ -227,8 +228,7 @@ backtest <- function(fit, data, varname,
 
   # Adaptive weights are recomputed inside every training window (no look-ahead);
   # user-supplied weights are kept.
-  weights_source <- if (is.null(fit$weights_source)) "none" else
-    fit$weights_source
+  weights_source <- fit$weights_source %||% "none"
   window_weights <- if (startsWith(weights_source, "adaptive")) "adaptive" else
     NULL
   window_lambda <- if (reselect_lambda && fit$penalty != "none") "bic" else
@@ -328,10 +328,10 @@ backtest <- function(fit, data, varname,
         build_cov_annual(fit_w, utils::modifyList(as.list(vals), fixed_w),
                          n_obs = n_obs, period = period,
                          interactions = interactions)
-      cov_by$B <- if (is.null(mc)) list(build_B(list())) else lapply(mc, build_B)
+      # no stochastic covariates: a single block with the fixed values
+      cov_by$B <- lapply(mc %||% list(list()), build_B)
       msgs <- c(msgs, sprintf("  Generator (B): VAR(%d), spectral radius %.4f",
-                              if (is.null(gen)) 0L else gen$p_opt,
-                              if (is.null(gen)) 0 else gen$spectral_radius))
+                              gen$p_opt %||% 0L, gen$spectral_radius %||% 0))
     }
     if (any(lengths(cov_by) == 0L))
       return(list(rows = list(),
@@ -366,8 +366,7 @@ backtest <- function(fit, data, varname,
         }
         row[[paste0("F_ann_", a)]] <- round(F_yr, 4L)
         exc <- vapply(rl_by[[a]], function(rl)
-          if (!valid_year || is.na(rl)) NA else
-            if (is.na(M_yr)) FALSE else M_yr > rl, logical(1L))
+          if (!valid_year || is.na(rl)) NA else isTRUE(M_yr > rl), logical(1L))
         for (k in seq_along(TRs))
           row[[sprintf("exc_%s_T%s", a, TRs[k])]] <- exc[k]
       }
@@ -423,13 +422,13 @@ backtest <- function(fit, data, varname,
 
   if (verbose) {
     message("\n Nominal binomial rate comparisons")
+    verdict <- ifelse(is.na(df_binom$not_rejected), "not estimable",
+                      ifelse(df_binom$not_rejected, "compatible", "departure"))
     for (i in seq_len(nrow(df_binom))) {
       message(sprintf("  [%s] T=%3d | expected=%.3f | observed=%.3f (%d/%d) | p=%.3f %s",
                       df_binom$approach[i], df_binom$TR[i], df_binom$expected[i],
                       df_binom$observed[i], df_binom$n_exceedances[i],
-                      df_binom$n_total[i], df_binom$p_value[i],
-                      if (is.na(df_binom$not_rejected[i])) "not estimable" else
-                        if (df_binom$not_rejected[i]) "compatible" else "departure"))
+                      df_binom$n_total[i], df_binom$p_value[i], verdict[i]))
     }
   }
 
@@ -454,7 +453,8 @@ backtest <- function(fit, data, varname,
       message(sprintf(
         "\n Exploratory tail-PIT KS comparison [%s]\n  n=%d | D=%.4f | p=%.4f | %s",
         a, out$n, out$D_statistic, out$p_value,
-        if (out$not_rejected) "no nominal departure detected" else "nominal departure detected"
+        ifelse(out$not_rejected, "no nominal departure detected",
+               "nominal departure detected")
       ))
     out
   })

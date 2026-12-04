@@ -168,7 +168,7 @@ NULL
 #' @rdname nhpp_fit-methods
 #' @export
 logLik.nhpp_fit <- function(object, ...) {
-  nllh <- if (!is.null(object$nllh_oper)) object$nllh_oper else object$nllh_raw
+  nllh <- object$nllh_oper %||% object$nllh_raw
   tol  <- .fit_tol(object, NULL, "logLik.nhpp_fit")
   structure(-nllh,
             df    = sum(.active_parameter_mask(object, tol)),
@@ -248,7 +248,7 @@ vcov.nhpp_fit <- function(object, ...) {
   if (isTRUE(object$shape_at_bound))
     warning("vcov.nhpp_fit: the shape bound is active; Wald standard errors ",
             "are not valid at the boundary.")
-  par  <- if (is.null(object$par_oper)) object$par else object$par_oper
+  par  <- object$par_oper %||% object$par
   keep <- which(.active_parameter_mask(object, .fit_tol(object, NULL,
                                                         "vcov.nhpp_fit")))
   full <- function(p) { q <- par; q[keep] <- p; q }
@@ -273,7 +273,7 @@ confint.nhpp_fit <- function(object, parm, level = 0.95, ...) {
       level <= 0 || level >= 1)
     stop("confint.nhpp_fit: `level` must lie strictly between 0 and 1.")
   V   <- vcov.nhpp_fit(object)
-  est <- if (is.null(object$par_oper)) object$par else object$par_oper
+  est <- object$par_oper %||% object$par
   est <- est[rownames(V)]
   if (missing(parm)) parm <- names(est)
   if (is.numeric(parm)) parm <- names(est)[parm]
@@ -454,7 +454,7 @@ plot.nhpp_fit <- function(x, type = c("intensity", "fitted", "path", "qq"),
                           residuals = c("interarrival", "magnitude"), ...) {
   type <- match.arg(type)
 
-  fitted <- if (is.null(x$fitted_oper)) x$fitted else x$fitted_oper
+  fitted <- x$fitted_oper %||% x$fitted
   mu_t  <- fitted$mu
   sig_t <- fitted$sigma
   xi_t  <- fitted$xi
@@ -481,11 +481,11 @@ plot.nhpp_fit <- function(x, type = c("intensity", "fitted", "path", "qq"),
     var_sig <- length(unique(round(sig_t, 6L))) > 1L
     var_xi  <- length(unique(round(xi_t,  6L))) > 1L
 
-    to_plot <- c(if (var_mu) "mu", if (var_sig) "sigma", if (var_xi) "xi")
+    to_plot <- c("mu", "sigma", "xi")[c(var_mu, var_sig, var_xi)]
     if (length(to_plot) == 0L) to_plot <- c("mu", "sigma", "xi")
 
     oldpar <- graphics::par(mfrow = c(length(to_plot), 1L),
-                            mar = c(3.5, 4, 2, 1))
+                            mar = c(3.5, 4, 2, 1), mgp = c(2.2, 0.8, 0))
     on.exit(graphics::par(oldpar))
 
     if ("mu" %in% to_plot) {

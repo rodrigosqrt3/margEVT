@@ -390,7 +390,7 @@ simulate_covariates <- function(generator, n_mc, n_obs = NULL,
   burn_in <- as.integer(burn_in)
   initialization <- match.arg(initialization)
 
-  inherited_period <- if (is.null(generator$period)) 365.25 else generator$period
+  inherited_period <- generator$period %||% 365.25
   n_obs  <- if (is.null(n_obs)) as.integer(round(inherited_period)) else
     as.integer(n_obs)
   if (!is.finite(n_obs) || n_obs < 1L)

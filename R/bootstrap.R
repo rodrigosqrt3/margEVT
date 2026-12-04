@@ -70,9 +70,9 @@
   sig_vars  <- colnames(dm$X_sigma)[colnames(dm$X_sigma) != "(Intercept)"]
   xi_vars   <- colnames(dm$X_xi)[colnames(dm$X_xi)   != "(Intercept)"]
 
-  loc_vars  <- if (length(loc_vars) == 0L) NULL else loc_vars
-  sig_vars  <- if (length(sig_vars) == 0L) NULL else sig_vars
-  xi_vars   <- if (length(xi_vars)  == 0L) NULL else xi_vars
+  loc_vars  <- .null_if_empty(loc_vars)
+  sig_vars  <- .null_if_empty(sig_vars)
+  xi_vars   <- .null_if_empty(xi_vars)
 
   # Reconstruct the union of unpenalized columns across all parameter blocks.
   # This preserves mandatory seasonal terms and any user-specified free
@@ -86,11 +86,10 @@
     free_in_block(dm$X_sigma, dm$idx_pen_sigma),
     free_in_block(dm$X_xi, dm$idx_pen_xi)
   ))
-  free_vars    <- if (length(free_vars) == 0L) NULL else free_vars
+  free_vars    <- .null_if_empty(free_vars)
 
   if (is.null(penalty_weights))
-    penalty_weights <- if (is.null(fit$penalty_weights)) "none" else
-      fit$penalty_weights
+    penalty_weights <- fit$penalty_weights %||% "none"
 
   tryCatch(
     fit_nhpp(df_boot, fit$threshold,
@@ -103,23 +102,18 @@
              lambda          = lambda,
              penalize_shape  = fit$penalize_shape,
              obs_per_year    = fit$obs_per_year,
-             active_tol      = if (is.null(fit$active_tol)) 1e-2 else fit$active_tol,
-             lambda_scaling  = if (is.null(fit$lambda_scaling)) "common" else
-               fit$lambda_scaling,
+             active_tol      = fit$active_tol %||% 1e-2,
+             lambda_scaling  = fit$lambda_scaling %||% "common",
              penalty_weights = penalty_weights,
-             adaptive_gamma  = if (is.null(fit$adaptive_gamma)) 1 else
-               fit$adaptive_gamma,
+             adaptive_gamma  = fit$adaptive_gamma %||% 1,
              init            = init,
-             grad_tol        = if (is.null(fit$grad_tol)) 5e-4 else fit$grad_tol,
-             shape_lower     = if (is.null(fit$shape_lower)) -Inf else
-               fit$shape_lower,
+             grad_tol        = fit$grad_tol %||% 5e-4,
+             shape_lower     = fit$shape_lower %||% -Inf,
              maxit           = 5000L,
              calc_hessian    = FALSE,
-             scaling         = if (is.null(fit$scaling)) "none" else
-               fit$scaling,
+             scaling         = fit$scaling %||% "none",
              refit           = isTRUE(fit$refit),
-             solver          = if (is.null(fit$solver)) "bfgs" else
-               fit$solver,
+             solver          = fit$solver %||% "bfgs",
              verbose         = FALSE),
     error = function(e) NULL
   )
@@ -159,6 +153,7 @@ refit_nhpp <- function(fit, data, lambda = fit$lambda, penalty_weights = NULL,
                        init = fit$par) {
   if (!inherits(fit, "nhpp_fit"))
     stop("refit_nhpp: `fit` must be an nhpp_fit object.")
+  data <- .with_response(fit, data)
   if (!is.data.frame(data) || !"y" %in% names(data))
     stop("refit_nhpp: `data` must be a data frame with a column `y`.")
   .refit_boot(data, fit, init = init, lambda = lambda,
@@ -174,6 +169,7 @@ refit_nhpp <- function(fit, data, lambda = fit$lambda, penalty_weights = NULL,
 # -----------------------------------------------------------------------------
 .boot_replicates <- function(fit, data, R, seed, cores, stat, n_stat,
                              fun_name, occurrence = "fixed") {
+  data    <- .with_response(fit, data)
   thr     <- fit$threshold
   exc_idx <- which(data$y > thr)
   if (length(exc_idx) < 5L)
@@ -221,6 +217,7 @@ refit_nhpp <- function(fit, data, lambda = fit$lambda, penalty_weights = NULL,
     stop(sprintf("%s: `fit` must be an nhpp_fit object.", fun))
   if (!is.data.frame(data))
     stop(sprintf("%s: `data` must be a data frame.", fun))
+  data <- .with_response(fit, data)
   if (!"y" %in% names(data) || !is.numeric(data$y) ||
       any(!is.finite(data$y)))
     stop(sprintf("%s: `data$y` must contain only finite numeric values.", fun))
@@ -320,9 +317,8 @@ bootstrap_rl <- function(fit, data,
   effective_marginalize_args <- marginalize_args
   if (approach == "A" && !"scenarios" %in% names(marginalize_args)) {
     ac <- active_covariates(fit)
-    interaction_inputs <- if ("interactions" %in% names(marginalize_args))
-      unique(unlist(marginalize_args$interactions, use.names = FALSE)) else
-        character(0L)
+    interaction_inputs <- unique(unlist(marginalize_args[["interactions"]],
+                                        use.names = FALSE))
     scenario_vars <- unique(c(ac, interaction_inputs))
     scenario_vars <- scenario_vars[scenario_vars %in% names(data)]
     default_sc <- stats::setNames(
@@ -429,7 +425,7 @@ bootstrap_coef <- function(fit, data,
                     R, level * 100, cores))
 
   coef_of <- function(f, d) {
-    par_b <- if (is.null(f$par_oper)) f$par else f$par_oper
+    par_b <- f$par_oper %||% f$par
     par_b[par_names]
   }
   boot_coef <- .boot_replicates(fit, data, R, seed, cores, coef_of,
@@ -442,7 +438,7 @@ bootstrap_coef <- function(fit, data,
                     sum(stats::complete.cases(boot_coef)), R))
 
   alpha_tail <- (1 - level) / 2
-  est <- if (is.null(fit$par_oper)) fit$par else fit$par_oper
+  est <- fit$par_oper %||% fit$par
   out <- do.call(rbind, lapply(par_names, function(nm) {
     v <- stats::na.omit(boot_coef[, nm])
     data.frame(
@@ -539,7 +535,7 @@ bootstrap_nhpp <- function(fit, data,
     res$RL[match(TRs, res$TR)]
   }
   stat <- function(f, d) {
-    p <- if (is.null(f$par_oper)) f$par else f$par_oper
+    p <- f$par_oper %||% f$par
     c(rl_of(f, d), p[par_names])
   }
 
@@ -568,7 +564,7 @@ bootstrap_nhpp <- function(fit, data,
                  n_ok = length(v))
     }))
   } else NULL
-  est <- if (is.null(fit$par_oper)) fit$par else fit$par_oper
+  est <- fit$par_oper %||% fit$par
   coef <- do.call(rbind, lapply(par_names, function(nm) {
     v <- stats::na.omit(coef_mat[, nm])
     data.frame(parameter = nm, estimate = round(unname(est[nm]), 5L),
