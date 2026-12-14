@@ -84,32 +84,36 @@ step, with diagnostics, bootstrap intervals and walk-forward validation.
 
 ## The model in brief
 
-Exceedances of a threshold $u$ follow a point process whose intensity is
+Exceedances of a threshold $`u`$ follow a point process whose intensity is
 parameterized by the generalized extreme value (GEV) parameters of the
 annual maximum,
 
-$$\Lambda_t\{(y, \infty)\} = \frac{1}{n_y}\left[1 + \xi_t\,\frac{y - \mu_t}{\sigma_t}\right]_+^{-1/\xi_t}, \qquad y > u,$$
+```math
+\Lambda_t\{(y, \infty)\} = \left(\frac{1}{n_y}\right) \left[1 + \xi_t \left(\frac{y - \mu_t}{\sigma_t}\right)\right]_+^{-1/\xi_t}, \qquad y > u,
+```
 
-with $\mu_t$, $\log\sigma_t$ and $\xi_t$ linear in the covariates and
-$n_y$ observations per year. The coefficients minimize the negative
+with $`\mu_t`$, $`\log\sigma_t`$ and $`\xi_t`$ linear in the covariates and
+$`n_y`$ observations per year. The coefficients minimize the negative
 log-likelihood plus a weighted elastic-net penalty; intercepts and seasonal
-harmonics are left unpenalized, the shape is kept at $\xi_t \ge -1/2$
+harmonics are left unpenalized, the shape is kept at $`\xi_t \ge -1/2`$
 (the region where maximum likelihood is regular; Smith, 1985), and every
 fit is checked against the Karush-Kuhn-Tucker conditions.
 
-Given one year of covariates $\mathbf{v}$, the annual non-exceedance
-probability is $G(z \mid \mathbf{v}) = \exp\{-\sum_t \Lambda_t(z)\}$. A
-level computed at a fixed $\mathbf{v}$ is conditional on that state. The
-marginal $T$-year return level instead averages over a law $\Pi$ for whole
+Given one year of covariates $`\mathbf{v}`$, the annual non-exceedance
+probability is $`G(z \mid \mathbf{v}) = \exp\{-\sum_t \Lambda_t(z)\}`$. A
+level computed at a fixed $`\mathbf{v}`$ is conditional on that state. The
+marginal $`T`$-year return level instead averages over a law $`\Pi`$ for whole
 years of covariates,
 
-$$G_\Pi(z_T) = \mathrm{E}_\Pi\{G(z_T \mid \mathbf{V})\} = 1 - 1/T,$$
+```math
+G_\Pi(z_T) = \mathrm{E}_\Pi\{G(z_T \mid \mathbf{V})\} = 1 - \left(\frac{1}{T}\right),
+```
 
-with $\Pi$ given by a stable VAR(p) fitted to the deseasonalized covariates
-(approach B) or by the observed years (approach C). Over a horizon of $L$
-years with trajectories $\mathbf{v}_{1s}, \ldots, \mathbf{v}_{Ls}$, the
-probability of no exceedance is $S^{-1}\sum_s \prod_l G(z \mid
-\mathbf{v}_{ls})$, which gives the horizon risk and the design life level
+with $`\Pi`$ given by a stable VAR(p) fitted to the deseasonalized covariates
+(approach B) or by the observed years (approach C). Over a horizon of $`L`$
+years with trajectories $`\mathbf{v}_{1s}, \ldots, \mathbf{v}_{Ls}`$, the
+probability of no exceedance is $`S^{-1}\sum_s \prod_l G(z \mid \mathbf{v}_{ls})`$,
+which gives the horizon risk and the design life level
 (Rootzén and Katz, 2013).
 
 ## Citation
