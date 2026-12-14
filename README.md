@@ -89,7 +89,7 @@ parameterized by the generalized extreme value (GEV) parameters of the
 annual maximum,
 
 ```math
-\Lambda_t\{(y, \infty)\} = \left(\frac{1}{n_y}\right) \left[1 + \xi_t \left(\frac{y - \mu_t}{\sigma_t}\right)\right]_+^{-1/\xi_t}, \qquad y > u,
+\Lambda_t\{(y, \infty)\} = \frac{1}{n_y} \left[1 + \xi_t \left(\frac{y - \mu_t}{\sigma_t}\right)\right]_+^{-1/\xi_t}, \qquad y > u,
 ```
 
 with $`\mu_t`$, $`\log\sigma_t`$ and $`\xi_t`$ linear in the covariates and
@@ -106,7 +106,7 @@ marginal $`T`$-year return level instead averages over a law $`\Pi`$ for whole
 years of covariates,
 
 ```math
-G_\Pi(z_T) = \mathrm{E}_\Pi\{G(z_T \mid \mathbf{V})\} = 1 - \left(\frac{1}{T}\right),
+G_\Pi(z_T) = \mathrm{E}_\Pi\{G(z_T \mid \mathbf{V})\} = 1 - 1/T,
 ```
 
 with $`\Pi`$ given by a stable VAR(p) fitted to the deseasonalized covariates
