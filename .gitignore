@@ -1,0 +1,6 @@
+# Build artefacts
+src/*.o
+src/*.so
+src/*.dll
+vignettes/*.html
+Rplots.pdf
