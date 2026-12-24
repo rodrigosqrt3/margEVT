@@ -13,3 +13,15 @@ marg_paths_cpp <- function(z, mu, sigma, xi, n_rows, n_obs, deriv) {
     .Call(`_margEVT_marg_paths_cpp`, z, mu, sigma, xi, n_rows, n_obs, deriv)
 }
 
+psi_cpp <- function(a, order) {
+    .Call(`_margEVT_psi_cpp`, a, order)
+}
+
+cd_quadratic_cpp <- function(theta, g, H, l1, l2, lower, max_sweeps, tol) {
+    .Call(`_margEVT_cd_quadratic_cpp`, theta, g, H, l1, l2, lower, max_sweeps, tol)
+}
+
+hess_blocks_cpp <- function(Xm, Xs, Xx, hmm, hms, hmx, hss, hsx, hxx) {
+    .Call(`_margEVT_hess_blocks_cpp`, Xm, Xs, Xx, hmm, hms, hmx, hss, hsx, hxx)
+}
+

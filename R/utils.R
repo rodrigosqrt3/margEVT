@@ -121,11 +121,19 @@
   ))
 }
 
+# Coefficients on the scale at which the activity tolerance applies: the
+# standardized scale (coefficient times the covariate's standard deviation)
+# for fits with standardize = TRUE, the original scale otherwise.
+.std_par <- function(fit, par = fit$par) {
+  if (is.null(fit$x_scale)) par else par * fit$x_scale
+}
+
 .active_parameter_mask <- function(fit, tol) {
+  sp <- .std_par(fit)
   pen_idx <- .penalized_parameter_indices(fit)
-  if (is.null(pen_idx)) return(abs(fit$par) > tol)
+  if (is.null(pen_idx)) return(abs(sp) > tol)
   keep <- rep(TRUE, length(fit$par))
-  keep[pen_idx] <- abs(fit$par[pen_idx]) > tol
+  keep[pen_idx] <- abs(sp[pen_idx]) > tol
   # A refitted model keeps the set selected at its own tolerance, even if a
   # refitted coefficient falls below it.
   if (!is.null(fit$active_set) && isTRUE(all.equal(tol, fit$active_tol)))
@@ -157,8 +165,9 @@
 #' \code{BIC(fit)} for fits produced by \code{margEVT} 0.4.0 or later.
 #'
 #' @param fit An \code{nhpp_fit} object.
-#' @param tol Numeric. Coefficients smaller than this are counted as zero
-#'   for the active parameter count. If \code{NULL}, inherits
+#' @param tol Numeric. Coefficients smaller than this in absolute value (on
+#'   the standardized scale for fits with \code{standardize = TRUE}) are
+#'   counted as zero for the active parameter count. If \code{NULL}, inherits
 #'   \code{fit$active_tol}; legacy objects fall back to \code{1e-2}.
 #'
 #' @return Numeric scalar. BIC value.
@@ -259,4 +268,12 @@ rl_table <- function(marg_result) {
     for (j in seq_along(tr_cols)) row[[tr_cols[j]]] <- rl_vals[j]
     row
   }))
+}
+
+# Default upper end of the return-level bracket: 3 max(y), as before, and
+# above the threshold also when the response is negative (e.g. minima with
+# the sign changed). The bracket is expanded upwards when needed.
+.default_z_hi <- function(y, threshold) {
+  m <- max(y, na.rm = TRUE)
+  if (m > 0 && 3 * m > threshold) 3 * m else m + 2 * max(m - threshold, 1)
 }

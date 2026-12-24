@@ -189,7 +189,7 @@ design_life_level <- function(fit, trajectories, prob = c(0.5, 0.1, 0.05),
   if (is.null(z_hi)) {
     if (is.null(fit$y))
       stop("design_life_level: supply `z_hi` for fits without a stored series.")
-    z_hi <- 3 * max(fit$y)
+    z_hi <- .default_z_hi(fit$y, z_lo)
   }
   if (!is.numeric(z_hi) || length(z_hi) != 1L || !is.finite(z_hi) ||
       z_hi <= z_lo)

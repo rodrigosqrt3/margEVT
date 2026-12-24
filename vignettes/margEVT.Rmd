@@ -31,7 +31,7 @@ Exceedances of a threshold $u$ by a series $Y_t$ are modelled as a point
 process with integrated intensity
 $$
 \Lambda_t\{(y, \infty)\} = \frac{1}{n_y}
-  \left[1 + \xi_t \frac{y - \mu_t}{\sigma_t}\right]_+^{-1/\xi_t},
+  \left[1 + \xi_t \left(\frac{y - \mu_t}{\sigma_t}\right)\right]_+^{-1/\xi_t},
   \qquad y > u,
 $$
 where $n_y$ is the number of observations per year, so that $\mu_t$,
@@ -76,7 +76,7 @@ df$y <- 20 + 3 * df$x + 4 * df$cos1 + 3 * rexp(n)
 u <- quantile(df$y, 0.9)
 ```
 
-`seasonal_harmonics()` builds the `cos1`, `sen1`, ... columns with the same
+`seasonal_harmonics()` builds the `cos1`, `sin1`, ... columns with the same
 convention used later, when annual covariate blocks are rebuilt.
 
 Exceedances of an autocorrelated series come in clusters, which the Poisson
@@ -101,15 +101,20 @@ c(exceedances = sum(df$y_raw > u), clusters = sum(df$y > u))
 
 Harmonics are declared in `free_vars`, so they are never penalized. The
 penalty level is selected by the Bayesian information criterion (BIC) along
-a regularization path. With `refit = TRUE`, the selected model is refitted
-without penalty (the relaxed LASSO): the penalty only selects covariates,
-and the reported coefficients are free of shrinkage.
+a regularization path that starts at the smallest penalty with every
+penalized coefficient at zero. As in **glmnet**, the penalized covariates
+are standardized internally (`standardize = TRUE`), so the penalty does not
+depend on their units, and coefficients are reported on the original scale;
+the default proximal Newton solver (`solver = "newton"`) sets dropped
+coefficients exactly to zero. With `refit = TRUE`, the selected model is
+refitted without penalty (the relaxed LASSO): the penalty only selects
+covariates, and the reported coefficients are free of shrinkage.
 
 ```{r fit}
 fit <- fit_nhpp(df, threshold = u,
-                loc_vars   = c("cos1", "sen1", "x", "z"),
+                loc_vars   = c("cos1", "sin1", "x", "z"),
                 scale_vars = c("x", "z"),
-                free_vars  = c("cos1", "sen1"),
+                free_vars  = c("cos1", "sin1"),
                 penalty = "lasso", lambda = "bic",
                 penalty_weights = "adaptive", refit = TRUE,
                 obs_per_year = n_y, verbose = FALSE)
@@ -151,7 +156,7 @@ model:
 ```{r generics}
 logLik(fit)
 confint(fit)
-predict(fit, newdata = data.frame(cos1 = 1, sen1 = 0, x = c(-1, 0, 1),
+predict(fit, newdata = data.frame(cos1 = 1, sin1 = 0, x = c(-1, 0, 1),
                                   z = 0))
 ```
 

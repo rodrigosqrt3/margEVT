@@ -13,7 +13,9 @@ bootstrap_rl(
   marginalize_args = list(),
   level = 0.95,
   seed = 42L,
-  occurrence = c("fixed", "simulated"),
+  occurrence = NULL,
+  type = c("percentile", "t"),
+  covariate_se = c("years", "none"),
   cores = 1L,
   verbose = TRUE
 )
@@ -45,7 +47,16 @@ timing of exceedances and resamples only their sizes (a bootstrap
 conditional on the occurrence pattern); \code{"simulated"} draws, in
 every period, an exceedance with probability
 \eqn{1 - \exp(-\tau_t / n_y)} under the fitted model before drawing its
-size, so the uncertainty about the exceedance rate is also propagated.}
+size, so the uncertainty about the exceedance rate is also propagated.
+The default, \code{NULL}, is \code{"fixed"} for percentile intervals and
+\code{"simulated"} for bootstrap-t intervals.}
+
+\item{type}{\code{"percentile"} (default) or \code{"t"} (bootstrap-t, see
+the section below).}
+
+\item{covariate_se}{For \code{type = "t"}: \code{"years"} (default) adds the
+between-years variability of the covariates to the standard error;
+\code{"none"} does not.}
 
 \item{cores}{Positive integer number of worker processes. Default \code{1L}.}
 
@@ -56,23 +67,50 @@ A data frame with columns \code{TR}, \code{RL_est} (the return
   level from the original fitted model under the requested approach),
   \code{CI_low}, \code{CI_high}, \code{n_ok} (number of successful
   replicates). The \code{R x length(TRs)} matrix of replicate return
-  levels is attached as attribute \code{"replicates"}.
+  levels is attached as attribute \code{"replicates"}. With
+  \code{type = "t"} there are also the columns \code{se_par} and
+  \code{se_cov} and the attribute \code{"t"} with the studentized
+  replicates.
 }
 \description{
 Simulates \code{R} bootstrap samples from the fitted model, refits at the
 original model design, penalty, lambda, penalty weights, and activity
 tolerance (starting from the original estimate), recomputes return levels
 via \code{\link{marginalize}}, and returns empirical percentile intervals.
-Exceedance count and times are held fixed, so the result is a nominal
-conditional summary rather than unconditional or post-selection
-inference.
+With the default \code{type = "percentile"}, exceedance count and times are
+held fixed, so the result is a nominal conditional summary rather than
+unconditional or post-selection inference.
 }
-\details{
+\section{Bootstrap-t interval}{
+
+\code{type = "t"} studentizes each replicate by its own delta-method
+standard error \eqn{s^*} (on the log scale), takes the quantiles of
+\eqn{t^* = (\log z^* - \log \hat z) / (s^* / z^*)}, and applies them with a
+total standard error \eqn{(s_{par}^2 + s_{cov}^2)^{1/2}}. The term
+\eqn{s_{cov}} (\code{covariate_se = "years"}) is the variability of the
+level between records of covariates: the standard deviation across the
+observed years of the annual non-exceedance probability at \eqn{\hat z},
+corrected for first-order autocorrelation between years, divided by the
+square root of the number of years and by \eqn{dG/dz}. Use it when the
+target is the level marginal over the covariate law; set
+\code{covariate_se = "none"} when the target is the level for the observed
+covariate years. For this type the level is the exact average over the
+complete observed years (no resampling of years, so it can differ slightly
+from \code{\link{marginalize}}), only \code{approach = "C"} is available,
+and \code{marginalize_args} may contain \code{fixed}, \code{interactions},
+\code{year_col}, \code{n_obs}, \code{period}, \code{z_hi} and
+\code{tol_root}. If some level is not positive, the statistic and the
+interval are computed on the linear scale. The standard errors ignore the
+penalty and the model selection. In simulations with 20 to 80 years of
+daily data (adaptive LASSO, 95\% intervals) coverage was between 0.94 and
+0.96; this is evidence for those designs, not a general guarantee.
+
 Each replicate uses its own L'Ecuyer-CMRG random-number stream derived
 from \code{seed}, so the output does not depend on \code{cores}. The
 caller's random-number state is left untouched when \code{seed} is
 supplied.
 }
+
 \examples{
 set.seed(1)
 df <- data.frame(x = rnorm(1500))

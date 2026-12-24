@@ -10,7 +10,7 @@
 #' @param scale_vars Character vector of covariate names for the scale (sigma) parameter.
 #' @param shape_vars Character vector of covariate names for the shape (xi) parameter.
 #' @param free_vars Character vector of column names that should never be penalized
-#'   (e.g. seasonality terms like \code{c("cos1", "sen1")}). Defaults to \code{NULL}.
+#'   (e.g. seasonality terms like \code{c("cos1", "sin1")}). Defaults to \code{NULL}.
 #'
 #' @return A list with elements:
 #'   \item{X_mu}{Design matrix for location.}
@@ -23,8 +23,8 @@
 #' @examples
 #' df <- cbind(data.frame(y = rexp(10), x = rnorm(10)),
 #'             seasonal_harmonics(1:10))
-#' dm <- build_design_matrices(df, loc_vars = c("x", "cos1", "sen1"),
-#'                             scale_vars = "x", free_vars = c("cos1", "sen1"))
+#' dm <- build_design_matrices(df, loc_vars = c("x", "cos1", "sin1"),
+#'                             scale_vars = "x", free_vars = c("cos1", "sin1"))
 #' colnames(dm$X_mu)
 #' dm$idx_pen_mu
 #'

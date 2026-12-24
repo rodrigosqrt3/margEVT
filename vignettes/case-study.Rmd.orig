@@ -88,8 +88,8 @@ d <- cbind(d, seasonal_harmonics(as.integer(format(d$date, "%j"))))
 range(table(d$year))
 ```
 
-`seasonal_harmonics()` builds the annual cycle (`cos1`, `sen1`, `cos2`,
-`sen2`) from the day of the year, with the same convention that the
+`seasonal_harmonics()` builds the annual cycle (`cos1`, `sin1`, `cos2`,
+`sin2`) from the day of the year, with the same convention that the
 package uses when it rebuilds whole years of covariates later.
 
 ## Threshold and clustering
@@ -126,7 +126,7 @@ validation.
 A model with only the seasonal cycle is the natural reference:
 
 ```{r fit0}
-fit0 <- fit_nhpp(prec ~ cos1 + sen1 + cos2 + sen2, data = d, threshold = u,
+fit0 <- fit_nhpp(prec ~ cos1 + sin1 + cos2 + sin2, data = d, threshold = u,
                  penalty = "none", verbose = FALSE)
 fit0
 ```
@@ -145,10 +145,10 @@ coefficients are free of the LASSO shrinkage.
 
 ```{r fit}
 fit <- fit_nhpp(
-  prec ~ cos1 + sen1 + cos2 + sen2 + MEI + RH_lag1 + dP_lag1 + Tmax_lag1 + trend,
+  prec ~ cos1 + sin1 + cos2 + sin2 + MEI + RH_lag1 + dP_lag1 + Tmax_lag1 + trend,
   data = d, threshold = u,
   scale = ~ MEI + RH_lag1 + dP_lag1 + Tmax_lag1,
-  free  = ~ cos1 + sen1 + cos2 + sen2,
+  free  = ~ cos1 + sin1 + cos2 + sin2,
   penalty = "lasso", lambda = "bic", penalty_weights = "adaptive",
   refit = TRUE, verbose = FALSE)
 summary(fit)
@@ -275,9 +275,9 @@ plot(rl)
 
 B and C, two different laws for the covariates, give close marginal levels.
 The conditional level at the neutral state is lower, and the gap grows with
-the return period: because the covariates also act on the scale, the
-years with an unusual ENSO state or unusual weather contribute more to the
-upper tail than the average year suggests. This gap does not shrink with
+the return period: because the weather covariates also act on the scale,
+the years with unusual weather contribute more to the upper tail than the
+average year suggests. This gap does not shrink with
 more data; it comes from the definition of the level, not from estimation
 error.
 
@@ -297,8 +297,8 @@ data.frame(year = names(top), max_mm = as.numeric(top),
            return_period = round(1 / p_exc))
 ```
 
-The day of 10 February 2020 has an estimated return period of about a
-century. That is unusual for a record of `r length(years)` years, but not
+The day of 10 February 2020 has an estimated return period of about
+`r round(1 / p_exc[1])` years. That is unusual for a record of `r length(years)` years, but not
 implausible: the probability that at least one year in `r length(years)`
 exceeds a level with that return period is
 `r round(100 * (1 - (1 - p_exc[1])^length(years)))`%.
@@ -316,6 +316,10 @@ rl_scen <- marginalize(fit, d, TRs = c(10, 50, 100), approaches = "B",
                        mc_sample = list(historical = sims, shifted = shifted))
 rl_table(rl_scen)
 ```
+
+The shift raises the 100-year level by
+`r round(diff(rl_table(rl_scen)$T100), 1)` mm, a modest change in line
+with the small ENSO coefficient of the main model.
 
 ## Risk over a planning horizon
 
@@ -393,13 +397,16 @@ demanding test.
 * The adaptive LASSO kept a small set of physically sensible covariates:
   ENSO and the humidity, pressure change and temperature of the previous
   day; with 19 years, the selection is sensitive to the specification.
-* In the main model, ENSO changes the conditional 10-year level
-  substantially between La Niña and El Niño years.
+* In the main model, ENSO moves the conditional 10-year level from
+  `r round(rl_table(rl_A)$T10[1])` mm in a La Niña year to
+  `r round(rl_table(rl_A)$T10[3])` mm in an El Niño year, an effect that
+  the stability check shows to be uncertain with this record.
 * The marginal levels from the VAR generator (B) and from the observed
   years (C) agree, and both are above the conditional level of an average
   year, increasingly so at long return periods.
 * The largest day of the record (10 February 2020) has a return period of
-  about a century under the fitted model, rare but plausible in 19 years.
+  about `r round(1 / p_exc[1])` years under the fitted model, rare but
+  plausible in 19 years.
 * The diagnostics show some residual clustering between events, a
   limitation to keep in mind when reading the intervals.
 

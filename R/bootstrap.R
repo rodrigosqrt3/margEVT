@@ -42,11 +42,15 @@
   u_unif <- pmin(pmax(stats::runif(length(exc_idx)),
                       .Machine$double.eps),
                  1 - .Machine$double.eps)
-  out <- numeric(length(exc_idx))
-  gumbel <- abs(xi_e) < 1e-6
-  out[gumbel] <- -sig_gpd[gumbel] * log1p(-u_unif[gumbel])
-  out[!gumbel] <- sig_gpd[!gumbel] *
-    expm1(-xi_e[!gumbel] * log1p(-u_unif[!gumbel])) / xi_e[!gumbel]
+  # GPD quantile sigma * expm1(xi E) / xi with E = -log(1 - U) standard
+  # exponential, written as sigma * E * expm1(a) / a (a = xi E), which is
+  # continuous through xi = 0 (where it is sigma * E).
+  E <- -log1p(-u_unif)
+  a <- xi_e * E
+  ratio <- rep(1, length(a))
+  nz <- a != 0
+  ratio[nz] <- expm1(a[nz]) / a[nz]
+  out <- sig_gpd * E * ratio
   if (any(!is.finite(out)) || any(out < 0))
     stop("bootstrap: generated an invalid GPD excess.")
   out
@@ -114,6 +118,7 @@
              scaling         = fit$scaling %||% "none",
              refit           = isTRUE(fit$refit),
              solver          = fit$solver %||% "bfgs",
+             standardize     = isTRUE(fit$standardize),
              verbose         = FALSE),
     error = function(e) NULL
   )
@@ -172,6 +177,15 @@ refit_nhpp <- function(fit, data, lambda = fit$lambda, penalty_weights = NULL,
   data    <- .with_response(fit, data)
   thr     <- fit$threshold
   exc_idx <- which(data$y > thr)
+  # the fitted parameters are used row by row: `data` must be the fitted data
+  if (!is.null(fit$y)) {
+    if (nrow(data) != length(fit$y))
+      stop(sprintf("%s: `data` has %d rows but the model was fitted to %d; supply the data used in the fit.",
+                   fun_name, nrow(data), length(fit$y)))
+    if (!identical(exc_idx, which(fit$y > thr)))
+      warning(sprintf("%s: the exceedances in `data` are not those of the fit; `data` should be the fitted data, in the same order.",
+                      fun_name))
+  }
   if (length(exc_idx) < 5L)
     stop(sprintf("%s: fewer than 5 exceedances - bootstrap unreliable.",
                  fun_name))
@@ -232,6 +246,180 @@ refit_nhpp <- function(fit, data, lambda = fit$lambda, penalty_weights = NULL,
 
 
 # -----------------------------------------------------------------------------
+# Bootstrap-t for return levels marginal over the observed covariate years.
+# -----------------------------------------------------------------------------
+
+# Covariates of every complete observed year, stacked in chronological order.
+.year_stack <- function(fit, data, n_obs, period, interactions, fixed,
+                        year_col) {
+  cb <- .covariate_builder(fit, n_obs, period, interactions, fixed)
+  if (length(cb$required) == 0L)
+    return(list(stack = cb$build(list()), n_years = 1L, varies = FALSE))
+  if (!year_col %in% names(data))
+    stop(sprintf("bootstrap_rl: column '%s' not found in data.", year_col))
+  missing_required <- setdiff(cb$required, names(data))
+  if (length(missing_required) > 0L)
+    stop("bootstrap_rl: columns missing in `data`: ",
+         paste(missing_required, collapse = ", "))
+  cols <- unique(c(year_col, cb$required))
+  df <- data[stats::complete.cases(data[, cols, drop = FALSE]), cols,
+             drop = FALSE]
+  blocks <- lapply(sort(unique(df[[year_col]])), function(y) {
+    b <- df[df[[year_col]] == y, cb$required, drop = FALSE]
+    if (nrow(b) < n_obs) NULL else utils::head(b, n_obs)
+  })
+  blocks <- blocks[!vapply(blocks, is.null, logical(1L))]
+  if (length(blocks) == 0L)
+    stop("bootstrap_rl: no complete year of covariates in `data`.")
+  list(stack = cb$build_stack(blocks), n_years = length(blocks), varies = TRUE)
+}
+
+# Parameters per row for the operational coefficients of `fit`.
+.stack_params <- function(theta, X) {
+  p_mu <- ncol(X$mu); p_sig <- ncol(X$sigma); p_xi <- ncol(X$xi)
+  list(mu    = as.numeric(X$mu %*% theta[seq_len(p_mu)]),
+       sigma = exp(as.numeric(X$sigma %*% theta[p_mu + seq_len(p_sig)])),
+       xi    = as.numeric(X$xi %*% theta[p_mu + p_sig + seq_len(p_xi)]))
+}
+
+# Gradient of G(z), the annual probability averaged over the years of the
+# stack, in the coefficients (location, log-scale, shape). NULL below a lower
+# endpoint.
+.grad_annual_prob <- function(z, p, X, n_obs) {
+  w <- (z - p$mu) / p$sigma
+  a <- p$xi * w
+  s <- 1 + a
+  inside <- s > 0
+  if (any(!inside & p$xi > 0)) return(NULL)
+  tau <- numeric(length(w))
+  tau[inside] <- exp(-w[inside] * .log1p_ratio(a[inside]))
+  G <- exp(-colSums(matrix(tau, n_obs)) / n_obs)
+  k <- -rep(G, each = n_obs) * tau / (n_obs * length(G))
+  s[!inside] <- 1
+  a[!inside] <- 0
+  c(crossprod(X$mu, k / (p$sigma * s)), crossprod(X$sigma, k * w / s),
+    crossprod(X$xi, k * w * w * psi_cpp(a, 1L)))
+}
+
+# Return levels, delta-method standard errors and, when `cov`, the standard
+# error due to the variability of the covariates between years.
+.level_and_se <- function(f, y, X, TRs, n_obs, z_hi, tol, cov = FALSE) {
+  k <- length(TRs)
+  theta <- as.numeric(f$par_oper %||% f$par)
+  p <- .stack_params(theta, X)
+  z <- .rl_from_params(p, TRs, f$threshold, z_hi, tol, n_obs,
+                       with_se = FALSE)$rl
+  se_par <- se_cov <- rep(NA_real_, k)
+  free <- which(theta != 0)
+  H <- .nhpp_hessian(theta, f$dm, y, f$threshold, f$obs_per_year,
+                     f$shape_lower %||% -Inf)
+  V <- if (is.null(H)) NULL else
+    tryCatch(solve(H$hessian[free, free, drop = FALSE]),
+             error = function(e) NULL)
+  for (i in seq_len(k)) {
+    if (!is.finite(z[i])) next
+    paths <- marg_paths_cpp(z[i], p$mu, p$sigma, p$xi, n_obs, n_obs, TRUE)
+    dGdz <- mean(paths$dG)
+    if (!is.finite(dGdz) || dGdz <= 0) next
+    if (!is.null(V)) {
+      gG <- .grad_annual_prob(z[i], p, X, n_obs)
+      if (!is.null(gG)) {
+        g <- -gG[free] / dGdz
+        v <- drop(crossprod(g, V %*% g))
+        if (is.finite(v) && v > 0) se_par[i] <- sqrt(v)
+      }
+    }
+    if (cov) {
+      n <- length(paths$G)
+      s <- stats::sd(paths$G)
+      r1 <- if (is.finite(s) && s > 0)
+        stats::acf(paths$G, lag.max = 1L, plot = FALSE)$acf[2L] else 0
+      r1 <- min(max(r1, 0), 0.9)
+      se_cov[i] <- s * sqrt((1 + r1) / (1 - r1)) / sqrt(n) / dGdz
+    }
+  }
+  list(z = z, se_par = se_par, se_cov = se_cov)
+}
+
+.bootstrap_t <- function(fit, data, TRs, R, level, seed, cores, verbose,
+                         occurrence, covariate_se, marginalize_args) {
+  if (!is.list(marginalize_args))
+    stop("bootstrap_rl: `marginalize_args` must be a list.")
+  allowed <- c("fixed", "interactions", "year_col", "n_obs", "period",
+               "z_hi", "tol_root")
+  unused <- setdiff(names(marginalize_args), allowed)
+  if (length(unused) > 0L)
+    stop("bootstrap_rl: `marginalize_args` not used with `type = \"t\"`: ",
+         paste(unused, collapse = ", "))
+  data  <- .with_response(fit, data)
+  n_obs <- as.integer(marginalize_args$n_obs %||%
+                        round(fit$obs_per_year %||% 365.25))
+  tol   <- marginalize_args$tol_root %||% 1e-6
+  z_hi  <- marginalize_args$z_hi %||% .default_z_hi(data$y, fit$threshold)
+  ys <- .year_stack(fit, data, n_obs, marginalize_args$period,
+                    marginalize_args$interactions %||% list(),
+                    .validate_fixed(marginalize_args$fixed %||% list(),
+                                    "bootstrap_rl"),
+                    marginalize_args$year_col %||% "year")
+  with_cov <- covariate_se == "years" && ys$varies
+  if (with_cov && ys$n_years < 5L)
+    stop("bootstrap_rl: `covariate_se = \"years\"` needs at least 5 complete years.")
+  X <- list(mu    = .make_X_pred(fit$dm$X_mu, ys$stack),
+            sigma = .make_X_pred(fit$dm$X_sigma, ys$stack),
+            xi    = .make_X_pred(fit$dm$X_xi, ys$stack))
+
+  est <- .level_and_se(fit, data$y, X, TRs, n_obs, z_hi, tol, cov = with_cov)
+  if (!with_cov) est$se_cov <- rep(0, length(TRs))
+  z <- est$z
+  k <- length(TRs)
+
+  if (verbose)
+    message(sprintf("bootstrap_rl: R=%d | bootstrap-t | level=%.0f%% | cores=%d",
+                    R, level * 100, cores))
+  stat <- function(f, d) {
+    e <- .level_and_se(f, d$y, X, TRs, n_obs, z_hi, tol)
+    c(e$z, e$se_par)
+  }
+  force(X); force(TRs); force(n_obs); force(z_hi); force(tol)
+  mat <- .boot_replicates(fit, data, R, seed, cores, stat, 2L * k,
+                          "bootstrap_rl", occurrence)
+  zb  <- mat[, seq_len(k), drop = FALSE]
+  seb <- mat[, k + seq_len(k), drop = FALSE]
+
+  a <- (1 - level) / 2
+  tt <- matrix(NA_real_, R, k, dimnames = list(NULL, paste0("T", TRs)))
+  ci <- matrix(NA_real_, k, 2L)
+  n_ok <- integer(k)
+  for (i in seq_len(k)) {
+    log_scale <- is.finite(z[i]) && z[i] > 0 &&
+      all(zb[, i] > 0, na.rm = TRUE)
+    tt[, i] <- if (log_scale) (log(zb[, i]) - log(z[i])) / (seb[, i] / zb[, i]) else
+      (zb[, i] - z[i]) / seb[, i]
+    v <- tt[is.finite(tt[, i]), i]
+    n_ok[i] <- length(v)
+    st <- sqrt(est$se_par[i]^2 + est$se_cov[i]^2)
+    if (length(v) < 15L || !is.finite(st)) next
+    q <- unname(stats::quantile(v, c(1 - a, a)))
+    ci[i, ] <- if (log_scale) z[i] * exp(-q * st / z[i]) else z[i] - q * st
+  }
+  if (any(is.na(ci)))
+    warning("bootstrap_rl: no bootstrap-t interval for some return periods ",
+            "(fewer than 15 usable replicates, or no standard error).")
+  if (verbose)
+    message(sprintf("  %d / %d replicates succeeded", max(n_ok), R))
+
+  out <- data.frame(TR = TRs, RL_est = round(z, 4L),
+                    CI_low = round(ci[, 1L], 4L), CI_high = round(ci[, 2L], 4L),
+                    n_ok = n_ok, se_par = round(est$se_par, 4L),
+                    se_cov = round(est$se_cov, 4L))
+  colnames(zb) <- paste0("T", TRs)
+  attr(out, "replicates") <- zb
+  attr(out, "t") <- tt
+  out
+}
+
+
+# -----------------------------------------------------------------------------
 # bootstrap_rl()
 # -----------------------------------------------------------------------------
 
@@ -241,9 +429,32 @@ refit_nhpp <- function(fit, data, lambda = fit$lambda, penalty_weights = NULL,
 #' original model design, penalty, lambda, penalty weights, and activity
 #' tolerance (starting from the original estimate), recomputes return levels
 #' via \code{\link{marginalize}}, and returns empirical percentile intervals.
-#' Exceedance count and times are held fixed, so the result is a nominal
-#' conditional summary rather than unconditional or post-selection
-#' inference.
+#' With the default \code{type = "percentile"}, exceedance count and times are
+#' held fixed, so the result is a nominal conditional summary rather than
+#' unconditional or post-selection inference.
+#'
+#' @section Bootstrap-t interval:
+#' \code{type = "t"} studentizes each replicate by its own delta-method
+#' standard error \eqn{s^*} (on the log scale), takes the quantiles of
+#' \eqn{t^* = (\log z^* - \log \hat z) / (s^* / z^*)}, and applies them with a
+#' total standard error \eqn{(s_{par}^2 + s_{cov}^2)^{1/2}}. The term
+#' \eqn{s_{cov}} (\code{covariate_se = "years"}) is the variability of the
+#' level between records of covariates: the standard deviation across the
+#' observed years of the annual non-exceedance probability at \eqn{\hat z},
+#' corrected for first-order autocorrelation between years, divided by the
+#' square root of the number of years and by \eqn{dG/dz}. Use it when the
+#' target is the level marginal over the covariate law; set
+#' \code{covariate_se = "none"} when the target is the level for the observed
+#' covariate years. For this type the level is the exact average over the
+#' complete observed years (no resampling of years, so it can differ slightly
+#' from \code{\link{marginalize}}), only \code{approach = "C"} is available,
+#' and \code{marginalize_args} may contain \code{fixed}, \code{interactions},
+#' \code{year_col}, \code{n_obs}, \code{period}, \code{z_hi} and
+#' \code{tol_root}. If some level is not positive, the statistic and the
+#' interval are computed on the linear scale. The standard errors ignore the
+#' penalty and the model selection. In simulations with 20 to 80 years of
+#' daily data (adaptive LASSO, 95\% intervals) coverage was between 0.94 and
+#' 0.96; this is evidence for those designs, not a general guarantee.
 #'
 #' Each replicate uses its own L'Ecuyer-CMRG random-number stream derived
 #' from \code{seed}, so the output does not depend on \code{cores}. The
@@ -269,6 +480,13 @@ refit_nhpp <- function(fit, data, lambda = fit$lambda, penalty_weights = NULL,
 #'   every period, an exceedance with probability
 #'   \eqn{1 - \exp(-\tau_t / n_y)} under the fitted model before drawing its
 #'   size, so the uncertainty about the exceedance rate is also propagated.
+#'   The default, \code{NULL}, is \code{"fixed"} for percentile intervals and
+#'   \code{"simulated"} for bootstrap-t intervals.
+#' @param type \code{"percentile"} (default) or \code{"t"} (bootstrap-t, see
+#'   the section below).
+#' @param covariate_se For \code{type = "t"}: \code{"years"} (default) adds the
+#'   between-years variability of the covariates to the standard error;
+#'   \code{"none"} does not.
 #' @param cores Positive integer number of worker processes. Default \code{1L}.
 #' @param verbose Logical. Print progress. Default \code{TRUE}.
 #'
@@ -276,7 +494,10 @@ refit_nhpp <- function(fit, data, lambda = fit$lambda, penalty_weights = NULL,
 #'   level from the original fitted model under the requested approach),
 #'   \code{CI_low}, \code{CI_high}, \code{n_ok} (number of successful
 #'   replicates). The \code{R x length(TRs)} matrix of replicate return
-#'   levels is attached as attribute \code{"replicates"}.
+#'   levels is attached as attribute \code{"replicates"}. With
+#'   \code{type = "t"} there are also the columns \code{se_par} and
+#'   \code{se_cov} and the attribute \code{"t"} with the studentized
+#'   replicates.
 #'
 #' @seealso \code{\link{bootstrap_coef}}, \code{\link{marginalize}}
 #'
@@ -299,12 +520,18 @@ bootstrap_rl <- function(fit, data,
                          marginalize_args = list(),
                          level            = 0.95,
                          seed             = 42L,
-                         occurrence       = c("fixed", "simulated"),
+                         occurrence       = NULL,
+                         type             = c("percentile", "t"),
+                         covariate_se     = c("years", "none"),
                          cores            = 1L,
                          verbose          = TRUE) {
 
   .validate_boot_inputs(fit, data, R, level, seed, "bootstrap_rl")
-  occurrence <- match.arg(occurrence)
+  type <- match.arg(type)
+  covariate_se <- match.arg(covariate_se)
+  occurrence <- if (is.null(occurrence)) {
+    if (type == "t") "simulated" else "fixed"
+  } else match.arg(occurrence, c("fixed", "simulated"))
   if (!is.character(approach) || length(approach) != 1L ||
       !approach %in% c("A", "B", "C"))
     stop("bootstrap_rl: `approach` must be one of 'A', 'B', 'C'.")
@@ -313,6 +540,13 @@ bootstrap_rl <- function(fit, data,
     stop("bootstrap_rl: `TRs` must contain finite return periods greater than 1.")
   cores <- .validate_cores(cores, "bootstrap_rl")
   R <- as.integer(R)
+
+  if (type == "t") {
+    if (approach != "C")
+      stop("bootstrap_rl: `type = \"t\"` is available for `approach = \"C\"` only.")
+    return(.bootstrap_t(fit, data, TRs, R, level, seed, cores, verbose,
+                        occurrence, covariate_se, marginalize_args))
+  }
 
   effective_marginalize_args <- marginalize_args
   if (approach == "A" && !"scenarios" %in% names(marginalize_args)) {

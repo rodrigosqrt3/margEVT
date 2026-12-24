@@ -250,3 +250,12 @@ test_that(".kkt_violation_bounded uses multiplier signs at the bound", {
   expect_identical(margEVT:::.kkt_violation_bounded(par, c(0, NA, 0), pv,
                                                     1e-2, bmap), Inf)
 })
+
+test_that("the reference evaluation returns the value alone without gradient", {
+  df <- make_pen_df()
+  fit <- fit_nhpp(df, 14, loc_vars = "x1", penalty = "none", verbose = FALSE)
+  v <- margEVT:::.nhpp_eval_ref(fit$par, fit$dm, df$y, 14, fit$obs_per_year,
+                                FALSE, -Inf)
+  expect_null(v$grad)
+  expect_true(is.finite(v$value))
+})

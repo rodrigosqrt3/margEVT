@@ -19,6 +19,9 @@ an arbitrary value.
 | Risk over a planning horizon of several years, stationary or not | `horizon_risk()`, `design_life_level()` |
 | Uncertainty and validation | `bootstrap_nhpp()`, `bootstrap_rl()`, `bootstrap_coef()`, `backtest()` |
 
+`bootstrap_rl(type = "t")` gives bootstrap-t intervals that include the variability of
+the covariates between years.
+
 ## Installation
 
 From CRAN:
@@ -54,8 +57,8 @@ df$y <- decluster(df$y, u)                        # one value per cluster
 
 # Adaptive LASSO with BIC selection; the harmonics are not penalized
 fit <- fit_nhpp(df, threshold = u,
-                loc_vars = c("cos1", "sen1", "x", "z"),
-                scale_vars = c("x", "z"), free_vars = c("cos1", "sen1"),
+                loc_vars = c("cos1", "sin1", "x", "z"),
+                scale_vars = c("x", "z"), free_vars = c("cos1", "sin1"),
                 penalty = "lasso", lambda = "bic",
                 penalty_weights = "adaptive", refit = TRUE,
                 obs_per_year = n_y, verbose = FALSE)

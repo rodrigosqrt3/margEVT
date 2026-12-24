@@ -5,8 +5,10 @@
 # .select_lambda_bic() is internal - called by fit_nhpp() when lambda = "bic".
 #
 # Algorithm:
-#   Default: Phase 1 coarse log-spaced grid (early stopping when a BIC valley
-#   is found), then Phase 2 fine grid bracketing the coarse optimum.
+#   Default: Phase 1 coarse log-spaced grid from lambda_max (the smallest
+#   penalty with every penalized coefficient at zero) down to 1e-4 lambda_max
+#   (early stopping when a BIC valley is found), then Phase 2 fine grid
+#   bracketing the coarse optimum.
 #   With a user-supplied `lambda_grid`, a single pass over that grid is made.
 #   Each path solution is warm-started from the previous smooth solution; the
 #   BIC is evaluated at the operational (activity-thresholded) estimator.
@@ -175,16 +177,32 @@
     bic <- rep(NA_real_, length(grid))
     pars <- vector("list", length(grid))
     cur <- start
-    for (i in seq_along(grid)) {
+    n_sat <- 0L
+    eval_at <- function(i) {
       out <- .bic_at(grid[i], cur)
-      bic[i] <- out$bic
-      pars[[i]] <- out$par_smooth
+      bic[i] <<- out$bic
+      pars[i] <<- list(out$par_smooth)
       record(grid[i], out, phase)
-      if (!is.na(out$bic)) cur <- out$par_smooth
+      if (!is.na(out$bic)) cur <<- out$par_smooth
       if (verbose)
         message(sprintf("    [%2d/%d] lambda=%.5f  BIC=%.2f",
                         i, length(grid), grid[i],
                         if (is.na(out$bic)) NA else round(out$bic, 2)))
+      out
+    }
+    for (i in seq_along(grid)) {
+      out <- eval_at(i)
+      # Saturation: once every penalized coefficient is active at two
+      # consecutive penalties, smaller penalties only remove shrinkage and
+      # the path converges to the unpenalized fit; the last grid point is
+      # evaluated directly (warm-started) and the intermediate ones skipped.
+      n_sat <- if (!is.na(out$bic) && out$k_active == length(init))
+        n_sat + 1L else 0L
+      if (early_stop && n_sat >= 2L && i < length(grid) - 1L) {
+        if (verbose) message("  -> All penalized terms active; jumping to the end of the grid.")
+        eval_at(length(grid))
+        break
+      }
       # Early stopping: valley found and BIC rising consistently
       if (early_stop && i >= 5L) {
         recent <- bic[max(1L, i - 3L):i]
@@ -212,10 +230,22 @@
     lam_best <- grid[best]
     par_best <- g$pars[[best]]
   } else {
-    # Phase 1: coarse grid
-    grid_coarse <- exp(seq(log(2000), log(0.05), length.out = 40L))
-    if (verbose) message("  Phase 1: coarse grid (40 points)...")
-    gc <- run_grid(grid_coarse, init, "coarse", early_stop = TRUE)
+    # Phase 1: coarse grid from lambda_max down to 1e-4 lambda_max (the
+    # fixed range 2000 to 0.05 of earlier versions if lambda_max cannot be
+    # computed)
+    lm <- .lambda_max_path(dm, y, threshold, alpha, penalize_shape, init,
+                           block_lambda, pen_idx_all, penalty_weights,
+                           obs_per_year, maxit, grad_tol, active_tol,
+                           shape_lower, parscale, solver)
+    grid_coarse <- if (is.null(lm))
+      exp(seq(log(2000), log(0.05), length.out = 40L)) else
+        exp(seq(log(lm$lambda_max), log(1e-4 * lm$lambda_max),
+                length.out = 40L))
+    start_path <- if (is.null(lm)) init else lm$start
+    if (verbose)
+      message(sprintf("  Phase 1: coarse grid (40 points, lambda_max = %.5g)...",
+                      grid_coarse[1L]))
+    gc <- run_grid(grid_coarse, start_path, "coarse", early_stop = TRUE)
     valid_c <- which(!is.na(gc$bic))
     if (length(valid_c) == 0L)
       stop(".select_lambda_bic: all coarse grid fits failed.")
@@ -224,15 +254,20 @@
     par_best <- gc$pars[[best_c]]
 
     # Phase 2: fine grid bracketing the coarse optimum
-    idx_lo    <- max(min(valid_c), best_c - 2L)
-    idx_hi    <- min(max(valid_c), best_c + 2L)
+    # two evaluated coarse points on each side of the optimum (points
+    # skipped after saturation are not evaluated)
+    pos    <- match(best_c, valid_c)
+    idx_lo <- valid_c[max(1L, pos - 2L)]
+    idx_hi <- valid_c[min(length(valid_c), pos + 2L)]
     grid_fine <- exp(seq(log(grid_coarse[idx_lo]), log(grid_coarse[idx_hi]),
                          length.out = 25L))
     if (verbose)
       message(sprintf(
         "  Phase 2: fine grid (25 points) around lambda=%.4f...", lam_best
       ))
-    gf <- run_grid(grid_fine, par_best, "fine", early_stop = FALSE)
+    # warm start from the coarse solution where the fine grid begins (its
+    # first point is that same penalty), not from the coarse optimum
+    gf <- run_grid(grid_fine, gc$pars[[idx_lo]], "fine", early_stop = FALSE)
     valid_f <- which(!is.na(gf$bic))
     if (length(valid_f) > 0L &&
         min(gf$bic[valid_f]) < gc$bic[best_c]) {
@@ -263,4 +298,51 @@
   list(lambda = block_lambda(lam_best),
        par    = par_best,
        path   = list(table = table, coef = coef_path))
+}
+
+# lambda_max: the smallest base penalty at which every penalized coefficient
+# is zero. With theta0 the fit without the penalized coordinates (penalized
+# coefficients at zero, the others optimized), the zero subgradient
+# condition |g_k| <= lambda * lam_k * alp_k holds for every penalized k iff
+# lambda >= max_k |g_k| / (lam_k alp_k), as in glmnet (Friedman, Hastie and
+# Tibshirani, 2010). For a ridge penalty (alp = 0) lambda_max would be
+# infinite; alp is floored at 1e-3 for the grid only, again as in glmnet.
+# The value is rounded up to a fixed lattice of 20 points per decade, so the
+# grid does not depend on the solver's tolerance in theta0 (it stays
+# >= lambda_max, so the first point has every penalized coefficient at 0).
+# Returns list(lambda_max, start = theta0), or NULL (the caller then uses
+# the fixed grid of earlier versions).
+.lambda_max_path <- function(dm, y, threshold, alpha, penalize_shape, init,
+                             block_lambda, pen_idx_all, penalty_weights,
+                             obs_per_year, maxit, grad_tol, active_tol,
+                             shape_lower, parscale, solver) {
+  keep <- setdiff(seq_along(init), pen_idx_all)
+  if (length(pen_idx_all) == 0L) return(NULL)
+  r <- tryCatch(.fit_at_lambda(.subset_design(dm, keep), y, threshold,
+                               lambda = 0, alpha = alpha,
+                               penalize_shape = penalize_shape,
+                               init = init[keep], maxit = maxit,
+                               obs_per_year = obs_per_year,
+                               grad_tol = grad_tol, active_tol = active_tol,
+                               shape_lower = shape_lower,
+                               parscale = parscale[keep], solver = solver),
+                error = function(e) NULL)
+  if (is.null(r) || !isTRUE(r$converged) || length(r$par) != length(keep) ||
+      any(!is.finite(r$par))) return(NULL)
+  theta0 <- init
+  theta0[pen_idx_all] <- 0
+  theta0[keep] <- r$par
+  core <- .nhpp_eval(theta0, dm, y, threshold, obs_per_year, grad = TRUE,
+                     shape_lower = shape_lower)
+  if (!is.finite(core$value) || core$value >= 1e9 ||
+      any(!is.finite(core$grad))) return(NULL)
+  pv1 <- .penalty_vectors(dm, block_lambda(1), alpha, penalize_shape,
+                          penalty_weights)
+  den <- pv1$lam * pmax(pv1$alp, 1e-3)
+  k <- pen_idx_all[den[pen_idx_all] > 0]
+  if (length(k) == 0L) return(NULL)
+  lmax <- max(abs(core$grad[k]) / den[k])
+  if (!is.finite(lmax) || lmax <= 0) return(NULL)
+  lmax <- 10^(ceiling(log10(lmax) * 20 - 1e-9) / 20)
+  list(lambda_max = lmax, start = theta0)
 }

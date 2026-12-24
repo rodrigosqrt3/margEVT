@@ -59,7 +59,7 @@ predict_params <- function(fit, newdata = NULL, operational = TRUE) {
     tol <- fit$active_tol %||% 1e-2
     pen_idx <- .penalized_parameter_indices(fit)
     if (length(pen_idx) > 0L)
-      par[pen_idx[abs(par[pen_idx]) < tol]] <- 0
+      par[pen_idx[abs(.std_par(fit, par)[pen_idx]) < tol]] <- 0
   }
 
   p_mu  <- ncol(dm$X_mu)

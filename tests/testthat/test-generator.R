@@ -109,13 +109,22 @@ test_that("fit_var_generator errors when too few complete rows remain", {
   )
 })
 
-test_that("fit_var_generator builds cos1/sen1/cos2/sen2 when absent from data", {
+test_that("fit_var_generator builds cos1/sin1/cos2/sin2 when absent from data", {
   fit <- .make_fake_fit()
   df  <- .make_test_data(with_seasonal_cols = FALSE)
   gen <- fit_var_generator(fit, df, vars = c("x1", "x2"))
   expect_s3_class(gen, "nhpp_var_generator")
+  expect_true(all(c("cos1", "sin1", "cos2", "sin2") %in%
+                    names(gen$seasonal_models$x1$coefs)))
+})
+
+test_that("legacy sen-named harmonics in data are reused", {
+  fit <- .make_fake_fit()
+  df  <- .make_test_data(with_seasonal_cols = TRUE)     # cos1, sen1, ...
+  gen <- fit_var_generator(fit, df, vars = c("x1", "x2"))
   expect_true(all(c("cos1", "sen1", "cos2", "sen2") %in%
                     names(gen$seasonal_models$x1$coefs)))
+  expect_false(any(c("sin1", "sin2") %in% names(gen$seasonal_models$x1$coefs)))
 })
 
 test_that("fit_var_generator inherits the fitted temporal resolution", {
@@ -386,7 +395,7 @@ test_that("simulate_covariates output works as mc_sample for build_cov_annual()"
   t <- seq_len(n)
   h <- seasonal_harmonics(t)
   x1 <- as.numeric(stats::arima.sim(list(ar = 0.6), n)) + 2 * h$cos1
-  x2 <- 0.4 * x1 + as.numeric(stats::arima.sim(list(ar = 0.3), n)) + h$sen1
+  x2 <- 0.4 * x1 + as.numeric(stats::arima.sim(list(ar = 0.3), n)) + h$sin1
   cbind(data.frame(x1 = x1, x2 = x2), h)
 }
 
@@ -425,7 +434,7 @@ test_that("an unidentifiable selected VAR is rejected", {
 
 test_that("deterministic variables are excluded from the VAR and reconstructed", {
   df <- .make_var_data()
-  df$season <- 3 * df$cos1 - df$sen2
+  df$season <- 3 * df$cos1 - df$sin2
   gen <- fit_var_generator(.make_fake_fit(), df, vars = c("x1", "season"))
   expect_identical(gen$stochastic_vars, "x1")
   expect_identical(gen$K, 1L)

@@ -1,3 +1,108 @@
+# margEVT 0.8.0
+
+## Breaking changes
+
+Penalized fits change with this version: selected penalties, and in some
+cases the selected model, differ from 0.7.0. Unpenalized fits
+(`penalty = "none"`) are unchanged.
+
+- New `fit_nhpp(standardize = TRUE)` (default), as in glmnet: penalized
+  covariate columns are divided by their standard deviation before fitting,
+  so the penalty, `active_tol` and the KKT check no longer depend on the
+  units of the covariates (before, rescaling a covariate from metres to
+  millimetres changed which covariates were selected). Coefficients are
+  still reported on the original scale; `lambda`, `lambda_grid` and numeric
+  `penalty_weights` refer to the standardized coefficients. The adaptive
+  LASSO with `adaptive_gamma = 1` was already scale-invariant apart from
+  `active_tol`. Fits store `standardize` and `x_scale`; bootstrap, refit
+  and backtest refits inherit the setting. `standardize = FALSE` restores
+  the previous penalty.
+- The BIC path now runs from `lambda_max`, the smallest penalty at which
+  every penalized coefficient is zero (from the score of the model without
+  penalized covariates, as in glmnet), down to `1e-4 * lambda_max`, instead
+  of the fixed range 2000 to 0.05. The fixed range wasted many points above
+  `lambda_max`, where the solution does not change, and could miss the
+  region where covariates enter. `lambda_max` is rounded up to a lattice of
+  20 points per decade, so the grid does not depend on the solver. In the
+  Sao Paulo case study the finer path finds a slightly lower BIC (736.8
+  against 737.2, a practical tie) with two fewer coefficients.
+- `solver = "newton"` (proximal Newton with exact zeros) is now the default;
+  `solver = "bfgs"` remains available. On the case study the adaptive-LASSO
+  path takes 1.5 s against 38 s with BFGS, with the same penalty and active
+  set. The Newton solver now iterates to a KKT violation 1e-4 times the
+  tolerance (one or two quadratic steps more), so its estimates are as
+  precise as those of BFGS, and it respects `maxit`.
+- `seasonal_harmonics()` names the sine columns `sin1`, `sin2`, ... by
+  default (`sine = "sin"`); `sine = "sen"` gives the previous names, which
+  are still recognized everywhere (fits, generators, rebuilt years).
+
+## New features
+
+- `bootstrap_rl(type = "t")`: bootstrap-t intervals for return levels, studentized by
+  delta-method standard errors, with the variability of the covariates between
+  years added to the total standard error (`covariate_se = "years"`, the default).
+  Exceedance times are simulated by default for this type. Percentile intervals
+  and their results are unchanged.
+
+## Improvements
+
+- `vcov()` (and `confint()`) use the analytical observed information
+  instead of numerical differentiation of the gradient.
+- The parameter scales for `optim()` (`scaling = "auto"`) come from the
+  diagonal of the analytical Hessian: one evaluation instead of one per
+  parameter.
+- Along the BIC path, once every penalized coefficient is active at two
+  consecutive penalties, the path jumps to its last point (smaller
+  penalties only remove shrinkage).
+- The fine phase of the BIC path is warm-started from the coarse solution at
+  its first penalty instead of the coarse optimum.
+
+## Performance
+
+- `solver = "newton"` no longer spends thousands of likelihood evaluations
+  next to the solution: the line search tolerates the rounding of the
+  objective, and the iterations stop when the KKT check passes and the
+  predicted gain is negligible. Same estimates; on a penalized BIC path the
+  time fell from 55 s to 9 s.
+- Approach C of `marginalize()` evaluates each resampled year once instead
+  of once per draw. Identical results, about ten times faster with 40 years
+  and `n_boot = 500`.
+- The coordinate descent of the Newton solver is now in C++ (identical
+  results).
+- The Hessian of the Newton solver is assembled in C++. A BIC fit with `solver = "newton"` is about 15% faster; results agree to rounding error (about 1e-13).
+
+## Bug fixes
+
+- Approach C of `marginalize()` and `backtest()` failed, or used only part
+  of the draws, when the record held a single numeric year: `sample(year, 1)`
+  draws from `1:year`.
+- The default upper end of the return-level bracket (`3 * max(y)`) fell below
+  the threshold for a negative response: `marginalize()` stopped with an
+  error and `backtest()` and `design_life_level()` used an inverted bracket.
+- Errors raised while building covariate blocks were turned into missing
+  return levels in silence.
+- An interaction with a zero coefficient whose inputs are not model terms
+  made `marginalize()` fail (formerly as a silent `NA`).
+- The bootstrap functions accepted data other than the fitted data (other
+  rows or order) and returned meaningless intervals; a different number of
+  rows is now an error and different exceedances a warning.
+- The analytical Hessian used by `solver = "newton"` lost accuracy in its
+  shape-shape entry as the shape approached zero: the closed form has terms
+  in 1/xi^3 that cancel, so the error grew from 0.01% at xi = 2e-5 to 8% at
+  xi = 2e-6. The likelihood, gradient and Hessian kernels now use forms
+  that are exact through xi = 0 (`log1p`, and Taylor series of the two
+  cancelling expressions for |xi w| < 0.05), and agree with central
+  differences to about 1e-9 at every shape, xi = 0 included. Newton steps
+  near xi = 0 are therefore correct, and the solver no longer falls back to
+  BFGS at Gumbel-limit shapes.
+- The switch to separate Gumbel formulas at |xi| < 1e-6 is gone from the
+  likelihood, the return-level and annual-probability computations, the
+  magnitude residuals, the intensity plot and the bootstrap simulation:
+  all are now continuous in xi. Results change only where some |xi_t| is
+  below about 1e-6, and then by a relative amount of order 1e-6.
+- `fit_nhpp()` gave a missing starting value for the log-scale (and then
+  failed) when there was exactly one exceedance.
+
 # margEVT 0.7.0
 
 ## New features

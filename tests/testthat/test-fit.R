@@ -621,3 +621,39 @@ test_that("fit_nhpp stores its call, so update() works", {
   expect_equal(fit2$threshold, 19)
   expect_lt(fit2$n_exc, fit$n_exc)
 })
+
+test_that("fit_nhpp validates `standardize` and rescales the Hessian", {
+  df <- make_pen_df()
+  expect_error(fit_nhpp(df, 14, loc_vars = "x1", standardize = NA,
+                        verbose = FALSE), "standardize")
+  fit <- fit_nhpp(df, 14, loc_vars = c("x1", "x2", "x3"), penalty = "lasso",
+                  lambda = 5, calc_hessian = TRUE, verbose = FALSE)
+  expect_false(is.null(fit$hessian))
+})
+
+test_that("parameter scales fall back to differences of the gradient", {
+  df <- make_pen_df()
+  fit <- fit_nhpp(df, 14, loc_vars = "x1", penalty = "none", verbose = FALSE)
+  testthat::local_mocked_bindings(.nhpp_hessian = function(...) NULL,
+                                  .package = "margEVT")
+  s <- margEVT:::.par_scale(fit$par, fit$dm, df$y, 14, fit$obs_per_year)
+  expect_true(all(is.finite(s) & s > 0))
+  first <- TRUE
+  testthat::local_mocked_bindings(
+    .nhpp_eval = function(par, ...) {
+      if (first) {
+        first <<- FALSE
+        return(list(value = 1, grad = rep(0, length(par))))
+      }
+      list(value = 1e9, grad = NULL)
+    }, .package = "margEVT")
+  expect_null(margEVT:::.par_scale(fit$par, fit$dm, df$y, 14, fit$obs_per_year))
+})
+
+test_that("the Hessian of a refitted active set is rescaled", {
+  df <- make_pen_df()
+  fit <- fit_nhpp(df, 14, loc_vars = c("x1", "x2", "x3"), penalty = "lasso",
+                  lambda = 20, refit = TRUE, calc_hessian = TRUE,
+                  verbose = FALSE)
+  expect_lt(nrow(fit$hessian), length(fit$par))
+})

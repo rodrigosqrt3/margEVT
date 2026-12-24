@@ -28,18 +28,19 @@ fit_nhpp(
   calc_hessian = FALSE,
   scaling = c("auto", "none"),
   refit = FALSE,
-  solver = c("bfgs", "newton"),
+  solver = c("newton", "bfgs"),
   verbose = TRUE,
   data = NULL,
   scale = NULL,
   shape = NULL,
-  free = NULL
+  free = NULL,
+  standardize = TRUE
 )
 }
 \arguments{
 \item{df}{Either a data frame containing the response and all covariates,
 with a column named \code{y} (the observations), or a model formula
-for the location parameter, such as \code{prec ~ cos1 + sen1 + MEI},
+for the location parameter, such as \code{prec ~ cos1 + sin1 + MEI},
 used together with \code{data}, \code{scale}, \code{shape} and
 \code{free} (formula interface, see Details).}
 
@@ -77,6 +78,8 @@ for daily data, \code{365.25 / 7} for weekly. Default \code{365.25}.}
 
 \item{active_tol}{Positive numeric tolerance used for BIC complexity
 counting, active-covariate extraction, and default coefficient reporting.
+With \code{standardize = TRUE} it applies to the standardized
+coefficients (the effect of one standard deviation of the covariate).
 Default \code{1e-2}.}
 
 \item{lambda_scaling}{Character. Scaling used when \code{lambda = "bic"}:
@@ -137,17 +140,16 @@ return levels towards zero effects. \eqn{\lambda} is selected exactly
 as with \code{refit = FALSE}. The penalized solution is kept in
 \code{par_penalized}. Default \code{FALSE}.}
 
-\item{solver}{Optimizer. \code{"bfgs"} (default): quasi-Newton on the
-smoothed elastic-net objective, with L-BFGS-B and active-set fallbacks.
-\code{"newton"}: proximal Newton with the analytical Hessian, the exact
-penalty and coordinate descent for the penalized quadratic step, which
-sets penalized coefficients exactly to zero and usually needs far fewer
-likelihood evaluations along a regularization path; it falls back to
-\code{"bfgs"} where it does not apply (Gumbel-limit shapes, a bounded
-shape with shape covariates) or fails the KKT check. Both solve the
-same problem and every reported fit passes the same KKT check, so
-estimates agree within the optimizer tolerance; \code{"bfgs"}
-reproduces results of earlier versions.}
+\item{solver}{Optimizer. \code{"newton"} (default): proximal Newton with
+the analytical Hessian, the exact elastic-net penalty and coordinate
+descent for the penalized quadratic step, as in \pkg{glmnet}; penalized
+coefficients reach exact zeros, and a regularization path needs far
+fewer likelihood evaluations. It falls back to \code{"bfgs"} where it
+does not apply (a bounded shape with shape covariates) or fails the KKT
+check. \code{"bfgs"}: quasi-Newton on the smoothed elastic-net
+objective, with L-BFGS-B and active-set fallbacks (the default before
+0.8.0). Both solve the same problem and every reported fit passes the
+same KKT check, so estimates agree within the optimizer tolerance.}
 
 \item{verbose}{Logical. Print progress during BIC grid search and
 convergence warnings. Default \code{TRUE}.}
@@ -161,8 +163,19 @@ parameters in the formula interface, e.g. \code{~ MEI + TSA};
 \code{NULL} (default) or \code{~ 1} for a stationary parameter.}
 
 \item{free}{One-sided formula (or character vector) of covariates that are
-never penalized, e.g. \code{~ cos1 + sen1}; they must appear in the
+never penalized, e.g. \code{~ cos1 + sin1}; they must appear in the
 location, scale or shape formula.}
+
+\item{standardize}{Logical. If \code{TRUE} (default), as in
+\pkg{glmnet}, every penalized covariate column is divided by its
+standard deviation before fitting, so that the penalty, the activity
+tolerance \code{active_tol} and the KKT check do not depend on the
+units of the covariates; coefficients are always returned on the
+original scale. \code{lambda}, \code{lambda_grid} and numeric
+\code{penalty_weights} then refer to the standardized coefficients.
+Intercepts and unpenalized columns are not rescaled, and the setting
+has no effect with \code{penalty = "none"}. \code{FALSE} penalizes the
+coefficients in the units of the data, as in versions before 0.8.0.}
 }
 \value{
 An object of class \code{nhpp_fit}. Besides the smooth optimizer
@@ -189,11 +202,11 @@ must have a near-zero gradient, while penalized coordinates numerically at
 zero must satisfy the subgradient condition. The violation is scaled by
 the number of exceedances and compared with \code{grad_tol}.
 
-\strong{Formula interface.} \code{fit_nhpp(prec ~ cos1 + sen1 + MEI,
-data = d, threshold = u, scale = ~ MEI, free = ~ cos1 + sen1)} is
+\strong{Formula interface.} \code{fit_nhpp(prec ~ cos1 + sin1 + MEI,
+data = d, threshold = u, scale = ~ MEI, free = ~ cos1 + sin1)} is
 equivalent to the character interface with \code{loc_vars = c("cos1",
-"sen1", "MEI")}, \code{scale_vars = "MEI"} and \code{free_vars =
-c("cos1", "sen1")}. Terms must be column names of \code{data} (create
+"sin1", "MEI")}, \code{scale_vars = "MEI"} and \code{free_vars =
+c("cos1", "sin1")}. Terms must be column names of \code{data} (create
 transformed or interaction columns first); \code{.} stands for every
 column except the response, and intercepts are always included. The
 response name is stored in the fit, so later calls such as
@@ -201,8 +214,12 @@ response name is stored in the fit, so later calls such as
 \code{backtest()} accept data with the original response column.
 
 When \code{lambda = "bic"}, the regularization path is evaluated on a
-coarse grid followed by a refined grid around the provisional optimum (or
-on a user-supplied \code{lambda_grid}). The returned model is the path
+coarse grid of 40 penalties from \eqn{\lambda_{\max}} down to
+\eqn{10^{-4}\lambda_{\max}}, where \eqn{\lambda_{\max}} is the smallest
+penalty at which every penalized coefficient is zero (computed from the
+score of the model without penalized covariates, as in \pkg{glmnet}),
+followed by a refined grid around the provisional optimum (or on a
+user-supplied \code{lambda_grid}). The returned model is the path
 solution at the selected penalty, so the reported fit is exactly the one
 scored by the BIC.
 }

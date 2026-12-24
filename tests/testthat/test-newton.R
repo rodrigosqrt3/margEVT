@@ -25,8 +25,81 @@ test_that("analytical Hessian matches finite differences of the gradient", {
     g <- margEVT:::.nhpp_eval(p, dm, df$y, u, 50, TRUE)$grad
     expect_lt(max(abs(h$grad - g)), 1e-8 * max(1, abs(g)))
   }
-  expect_null(margEVT:::.nhpp_hessian(c(11, 0, 0, 0, 0, 1e-9), dm, df$y, u, 50,
-                                      -0.5))                       # Gumbel
+  expect_null(margEVT:::.nhpp_hessian(c(11, 0, 0, 0, 0, 0.1), dm, df$y, -50, 50,
+                                      -0.5))          # threshold below support
+})
+
+test_that("Hessian is accurate through the Gumbel limit xi = 0", {
+  # Before 0.8.0 the xi-xi weight lost about -3 log10|xi| digits near zero
+  # (8% error at xi = 2e-6) and xi = 0 itself was not handled.
+  set.seed(2)
+  n <- 1500
+  df <- data.frame(x = stats::rnorm(n), z = stats::rnorm(n))
+  df$y <- 10 + df$x + 3 * stats::rexp(n)
+  dm <- build_design_matrices(df, loc_vars = "x", scale_vars = "z",
+                              shape_vars = "x")
+  u <- 16
+  for (k0 in c(0, 2e-6, -5e-6, 2e-5, 1e-3)) {
+    p <- c(12, 1, log(3), 0.05, k0, 0.01 * (k0 != 0))
+    h <- margEVT:::.nhpp_hessian(p, dm, df$y, u, 50, -Inf)
+    expect_false(is.null(h))
+    num <- sapply(seq_along(p), function(k) {
+      e <- 1e-5; a <- b <- p; a[k] <- a[k] + e; b[k] <- b[k] - e
+      (margEVT:::.nhpp_eval_ref(a, dm, df$y, u, 50)$grad -
+         margEVT:::.nhpp_eval_ref(b, dm, df$y, u, 50)$grad) / (2 * e)
+    })
+    expect_lt(max(abs(h$hessian - num)) / max(abs(num)), 1e-7)
+    ref <- margEVT:::.nhpp_eval_ref(p, dm, df$y, u, 50)
+    expect_equal(h$value, ref$value, tolerance = 1e-12)
+    expect_equal(h$grad, ref$grad, tolerance = 1e-10)
+  }
+})
+
+test_that("psi1 and psi2 are accurate on both sides of the series cut", {
+  a <- c(-0.9, -0.3, -0.0500001, -0.05, -0.0499999, -1e-3, 0, 1e-8, 0.05,
+         0.0500001, 0.3, 5, 100)
+  # closed forms in long double are not available portably; compare with
+  # the series evaluated far from the cut and with the exact values at 0
+  closed1 <- function(a) (log1p(a) - a / (1 + a)) / a^2
+  closed2 <- function(a) {
+    r <- a / (1 + a)
+    (-2 * log1p(a) + 2 * r + r^2) / a^3
+  }
+  big <- abs(a) >= 0.3
+  expect_equal(margEVT:::psi_cpp(a[big], 1), closed1(a[big]), tolerance = 1e-14)
+  expect_equal(margEVT:::psi_cpp(a[big], 2), closed2(a[big]), tolerance = 1e-13)
+  expect_equal(margEVT:::psi_cpp(0, 1), 1 / 2)
+  expect_equal(margEVT:::psi_cpp(0, 2), -2 / 3)
+  # continuity across |a| = 0.05 (series on one side, closed form on the other)
+  for (s in c(-1, 1)) {
+    lo <- margEVT:::psi_cpp(s * (0.05 - 1e-12), 1)
+    hi <- margEVT:::psi_cpp(s * (0.05 + 1e-12), 1)
+    # the points are 2e-12 apart, so the true change is about 1e-12
+    expect_equal(lo, hi, tolerance = 1e-10)
+    expect_equal(margEVT:::psi_cpp(s * (0.05 - 1e-12), 2),
+                 margEVT:::psi_cpp(s * (0.05 + 1e-12), 2), tolerance = 1e-10)
+  }
+  expect_equal(margEVT:::.psi1(a), margEVT:::psi_cpp(a, 1), tolerance = 1e-15)
+})
+
+test_that("the Newton solver now works at a Gumbel-limit shape", {
+  set.seed(4)
+  n <- 3000
+  df <- data.frame(x = stats::rnorm(n))
+  df$y <- 10 + df$x + 3 * stats::rexp(n)     # exponential tail: xi = 0
+  u <- unname(stats::quantile(df$y, 0.95))
+  fb <- fit_nhpp(df, threshold = u, loc_vars = "x", penalty = "none",
+                 obs_per_year = 100, verbose = FALSE)
+  expect_true(fb$converged)
+  # the solver itself (not its BFGS fallback) must run from xi = 0 exactly
+  dm <- fb$dm
+  pv <- margEVT:::.penalty_vectors(dm, 0, 1, TRUE)
+  start <- stats::setNames(c(unname(fb$par[1:3]), 0), names(fb$par))
+  pn <- margEVT:::.prox_newton(start, dm, df$y, u, pv, 100, -0.5,
+                               margEVT:::.shape_bound_map(dm, -0.5),
+                               tol_abs = 5e-4 * fb$n_exc, active_tol = 1e-2)
+  expect_false(is.null(pn))
+  expect_equal(unname(pn$par), unname(fb$par), tolerance = 1e-4)
 })
 
 test_that("coordinate descent solves the penalized quadratic exactly", {
@@ -113,6 +186,7 @@ test_that("Newton handles the shape bound and falls back where needed", {
   u <- unname(stats::quantile(df$y, 0.9))
   fb <- fit_nhpp(df, threshold = u, loc_vars = "x", penalty = "none",
                  obs_per_year = 100, verbose = FALSE)
+  expect_true(fb$converged)
   fn <- fit_nhpp(df, threshold = u, loc_vars = "x", penalty = "none",
                  obs_per_year = 100, solver = "newton", verbose = FALSE)
   expect_true(fn$converged)
@@ -123,4 +197,18 @@ test_that("Newton handles the shape bound and falls back where needed", {
                  penalty = "none", obs_per_year = 100, solver = "newton",
                  verbose = FALSE)
   expect_true(fs$converged)
+})
+
+test_that("the Newton solver gives up when the Hessian is unavailable", {
+  df <- make_pen_df()
+  fit <- fit_nhpp(df, 14, loc_vars = "x1", penalty = "none", verbose = FALSE)
+  np <- length(fit$par)
+  pv <- list(lam = rep(0, np), alp = rep(1, np))
+  testthat::local_mocked_bindings(.nhpp_hessian = function(...) NULL,
+                                  .package = "margEVT")
+  run <- function(it)
+    margEVT:::.prox_newton(fit$par, fit$dm, df$y, 14, pv, fit$obs_per_year,
+                           -Inf, NULL, 5e-4, 1e-2, max_iter = it)
+  expect_null(run(1L))
+  expect_null(run(0L))
 })

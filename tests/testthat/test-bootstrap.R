@@ -362,3 +362,176 @@ test_that("refits and bootstrap replicates inherit refit = TRUE", {
   # refitted replicates are not shrunk: x1 is close to its refitted value
   expect_lt(abs(mean(reps[, "mu.x1"]) - coef(fit)[["mu.x1"]]), 0.3)
 })
+
+test_that("the bootstrap requires the fitted data", {
+  set.seed(1)
+  d <- data.frame(x1 = rnorm(2000))
+  d$y <- rgamma(2000, 2, 0.2) + 3 * d$x1
+  fit <- fit_nhpp(d, unname(quantile(d$y, 0.95)), loc_vars = "x1",
+                  verbose = FALSE)
+  expect_error(bootstrap_coef(fit, d[1:1000, ], R = 2, verbose = FALSE),
+               "fitted to 2000")
+  expect_warning(bootstrap_coef(fit, d[2000:1, ], R = 2, verbose = FALSE),
+                 "not those of the fit")
+})
+
+# ---- bootstrap-t -------------------------------------------------------------
+make_t_fit <- function(seed = 3L, n_years = 12L, n_obs = 100L) {
+  set.seed(seed)
+  n  <- n_years * n_obs
+  df <- data.frame(x = stats::rnorm(n) +
+                     rep(stats::rnorm(n_years, 0, 0.4), each = n_obs),
+                   year = rep(seq_len(n_years), each = n_obs))
+  df$y <- 10 + 2 * df$x + stats::rexp(n, 1 / 3)
+  fit <- fit_nhpp(df, threshold = 17, loc_vars = "x", scale_vars = "x",
+                  penalty = "none", obs_per_year = n_obs, verbose = FALSE)
+  list(fit = fit, df = df, n_obs = n_obs)
+}
+
+test_that("gradient of the annual probability matches finite differences", {
+  s <- make_t_fit()
+  X <- list(mu = s$fit$dm$X_mu, sigma = s$fit$dm$X_sigma, xi = s$fit$dm$X_xi)
+  theta <- as.numeric(s$fit$par_oper %||% s$fit$par)
+  theta[length(theta)] <- 0.1
+  G <- function(th, z) {
+    p <- margEVT:::.stack_params(th, X)
+    mean(margEVT:::marg_paths_cpp(z, p$mu, p$sigma, p$xi, s$n_obs, s$n_obs,
+                                  FALSE)$G)
+  }
+  z <- 30
+  g <- margEVT:::.grad_annual_prob(z, margEVT:::.stack_params(theta, X), X,
+                                   s$n_obs)
+  num <- vapply(seq_along(theta), function(j) {
+    h <- 1e-6
+    up <- dn <- theta
+    up[j] <- up[j] + h
+    dn[j] <- dn[j] - h
+    (G(up, z) - G(dn, z)) / (2 * h)
+  }, numeric(1L))
+  expect_equal(g, num, tolerance = 1e-5)
+})
+
+test_that("bootstrap-t returns a studentized interval", {
+  s <- make_t_fit()
+  res <- bootstrap_rl(s$fit, s$df, TRs = c(10, 50), R = 30L, type = "t",
+                      verbose = FALSE)
+  expect_named(res, c("TR", "RL_est", "CI_low", "CI_high", "n_ok",
+                      "se_par", "se_cov"))
+  expect_true(all(res$CI_low < res$RL_est & res$RL_est < res$CI_high))
+  expect_true(all(res$se_par > 0 & res$se_cov > 0))
+  expect_equal(dim(attr(res, "t")), c(30L, 2L))
+})
+
+test_that("the covariate term only widens the bootstrap-t interval", {
+  s <- make_t_fit()
+  a <- bootstrap_rl(s$fit, s$df, TRs = 20, R = 30L, type = "t", verbose = FALSE)
+  b <- bootstrap_rl(s$fit, s$df, TRs = 20, R = 30L, type = "t",
+                    covariate_se = "none", verbose = FALSE)
+  expect_equal(a$RL_est, b$RL_est)
+  expect_equal(b$se_cov, 0)
+  expect_gt(a$CI_high - a$CI_low, b$CI_high - b$CI_low)
+})
+
+test_that("bootstrap-t is identical on two cores", {
+  skip_on_cran()
+  s <- make_t_fit()
+  a <- bootstrap_rl(s$fit, s$df, TRs = 20, R = 16L, type = "t", verbose = FALSE)
+  b <- bootstrap_rl(s$fit, s$df, TRs = 20, R = 16L, type = "t", cores = 2L,
+                    verbose = FALSE)
+  expect_equal(a, b)
+})
+
+test_that("bootstrap-t works without covariates and rejects unused options", {
+  set.seed(5)
+  df <- data.frame(y = 10 + stats::rexp(1000, 1 / 3))
+  fit <- fit_nhpp(df, threshold = 18, penalty = "none", obs_per_year = 50,
+                  verbose = FALSE)
+  res <- bootstrap_rl(fit, df, TRs = 20, R = 30L, type = "t", verbose = FALSE)
+  expect_equal(res$se_cov, 0)
+  expect_true(res$CI_low < res$RL_est && res$RL_est < res$CI_high)
+  expect_error(bootstrap_rl(fit, df, TRs = 20, type = "t", approach = "A"),
+               "approach")
+  expect_error(bootstrap_rl(fit, df, TRs = 20, type = "t",
+                            marginalize_args = list(n_boot = 10)),
+               "not used")
+})
+
+test_that("bootstrap-t checks its inputs", {
+  s <- make_t_fit()
+  run <- function(..., data = s$df, TRs = 20, R = 20L)
+    bootstrap_rl(s$fit, data, TRs = TRs, R = R, type = "t", ...)
+  expect_error(run(marginalize_args = list(year_col = "zz")), "not found")
+  expect_error(run(data = s$df[, c("y", "year")]), "columns missing")
+  expect_error(run(marginalize_args = 1), "must be a list")
+  short <- s$df
+  short$year <- rep(1:4, each = 300L)
+  expect_error(run(data = short, verbose = FALSE), "at least 5 complete years")
+  expect_error(margEVT:::.year_stack(s$fit, s$df, 101L, NULL, list(), list(),
+                                     "year"), "no complete year")
+  part <- margEVT:::.year_stack(s$fit, s$df[-(1:3), ], 100L, NULL, list(),
+                                list(), "year")
+  expect_equal(part$n_years, 11L)
+  expect_message(expect_message(run(occurrence = "fixed"), "bootstrap-t"),
+                 "replicates succeeded")
+  expect_warning(run(R = 5L, verbose = FALSE), "no bootstrap-t interval")
+})
+
+test_that("bootstrap-t uses the linear scale for levels that are not positive", {
+  s <- make_t_fit()
+  d <- s$df
+  d$y <- d$y - 200
+  fit <- fit_nhpp(d, threshold = -183, loc_vars = "x", scale_vars = "x",
+                  penalty = "none", obs_per_year = s$n_obs, verbose = FALSE)
+  res <- bootstrap_rl(fit, d, TRs = 20, R = 30L, type = "t", verbose = FALSE)
+  expect_lt(res$RL_est, 0)
+  expect_true(res$CI_low < res$RL_est && res$RL_est < res$CI_high)
+})
+
+test_that("bootstrap-t internals handle degenerate cases", {
+  s <- make_t_fit()
+  X <- list(mu = s$fit$dm$X_mu, sigma = s$fit$dm$X_sigma, xi = s$fit$dm$X_xi)
+  p <- list(mu = rep(10, nrow(X$mu)), sigma = rep(1, nrow(X$mu)),
+            xi = rep(0.5, nrow(X$mu)))
+  expect_null(margEVT:::.grad_annual_prob(1, p, X, s$n_obs))
+
+  # the same covariates in every year: no variability between years
+  d <- s$df
+  d$x <- rep(d$x[seq_len(s$n_obs)], nrow(d) / s$n_obs)
+  X1 <- list(mu = cbind("(Intercept)" = 1, x = d$x),
+             sigma = cbind("(Intercept)" = 1, x = d$x), xi = X$xi)
+  level <- function()
+    margEVT:::.level_and_se(s$fit, s$df$y, X1, 20, s$n_obs, 100, 1e-6,
+                            cov = TRUE)
+  expect_equal(level()$se_cov, 0)
+
+  testthat::local_mocked_bindings(.nhpp_hessian = function(...) NULL,
+                                  .package = "margEVT")
+  expect_true(is.na(level()$se_par))
+  testthat::local_mocked_bindings(
+    .rl_from_params = function(params, TRs, ...) list(rl = rep(1e9, length(TRs))),
+    .package = "margEVT")
+  expect_true(is.na(level()$se_cov))
+})
+
+test_that("a singular information matrix gives no delta standard error", {
+  s <- make_t_fit()
+  X <- list(mu = s$fit$dm$X_mu, sigma = s$fit$dm$X_sigma, xi = s$fit$dm$X_xi)
+  np <- length(s$fit$par)
+  testthat::local_mocked_bindings(
+    .nhpp_hessian = function(...) list(hessian = matrix(0, np, np)),
+    .package = "margEVT")
+  e <- margEVT:::.level_and_se(s$fit, s$df$y, X, 20, s$n_obs, 100, 1e-6)
+  expect_true(is.na(e$se_par))
+})
+
+test_that("a level that cannot be solved gives missing standard errors", {
+  s <- make_t_fit()
+  X <- list(mu = s$fit$dm$X_mu, sigma = s$fit$dm$X_sigma, xi = s$fit$dm$X_xi)
+  testthat::local_mocked_bindings(
+    .rl_from_params = function(params, TRs, ...)
+      list(rl = rep(NA_real_, length(TRs))),
+    .package = "margEVT")
+  e <- margEVT:::.level_and_se(s$fit, s$df$y, X, 20, s$n_obs, 100, 1e-6,
+                               cov = TRUE)
+  expect_true(is.na(e$se_par) && is.na(e$se_cov))
+})

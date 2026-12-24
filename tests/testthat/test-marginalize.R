@@ -31,8 +31,8 @@ test_that("stacked covariate blocks equal the row-bound single blocks", {
               seasonal_harmonics(rep(1:n_obs, 20), period = n_obs))
   df$ab <- df$a * df$b
   df$y <- 10 + df$a + df$ab + 2 * df$cos1 + stats::rexp(600)
-  fit <- fit_nhpp(df, threshold = 12, loc_vars = c("cos1", "sen1", "a", "ab", "w"),
-                  free_vars = c("cos1", "sen1"), penalty = "none",
+  fit <- fit_nhpp(df, threshold = 12, loc_vars = c("cos1", "sin1", "a", "ab", "w"),
+                  free_vars = c("cos1", "sin1"), penalty = "none",
                   obs_per_year = n_obs, verbose = FALSE)
   fit$par[["mu.w"]] <- 0                                   # w inactive
   cb <- margEVT:::.covariate_builder(fit, n_obs, NULL,
@@ -553,4 +553,48 @@ test_that("annual_prob is the probability inverted by marginalize", {
   expect_error(annual_prob(s$fit, 10, blocks[[1]][-1, ]), "whole years")
   expect_error(annual_prob(list(), 10, blocks), "nhpp_fit")
   expect_error(annual_prob(s$fit, NA_real_, blocks), "finite numeric")
+})
+
+test_that("approach C works when the record has a single numeric year", {
+  set.seed(1)
+  df <- data.frame(x = stats::rnorm(365), year = 2020)
+  df$y <- 10 + df$x + stats::rexp(365, 1 / 3)
+  fit <- fit_nhpp(df, threshold = 14, loc_vars = "x", penalty = "none",
+                  obs_per_year = 365, verbose = FALSE)
+  # sample(2020, 1) would draw from 1:2020 and find no data
+  rl <- marginalize(fit, df, TRs = c(2, 10), approaches = "C", n_boot = 20L)
+  expect_true(all(is.finite(rl$RL)))
+})
+
+test_that("a negative response gives the shifted return levels", {
+  set.seed(1)
+  d <- data.frame(year = rep(2001:2010, each = 365), x1 = rnorm(3650))
+  d$y <- rgamma(3650, 2, 0.2) + 3 * d$x1
+  u <- unname(quantile(d$y, 0.96))
+  level <- function(data, threshold) {
+    fit <- fit_nhpp(data, threshold, loc_vars = "x1", verbose = FALSE)
+    marginalize(fit, data, TRs = 10, approaches = "C", n_boot = 20)$RL
+  }
+  shifted <- d
+  shifted$y <- d$y - 500
+  expect_equal(level(shifted, u - 500), level(d, u) - 500, tolerance = 1e-3)
+})
+
+test_that("inactive interactions and covariate errors are not silent", {
+  set.seed(1)
+  d <- data.frame(year = rep(2001:2010, each = 365), x1 = rnorm(3650),
+                  a = rnorm(3650), b = rnorm(3650))
+  d$ab <- d$a * d$b
+  d$y <- rgamma(3650, 2, 0.2) + 3 * d$x1
+  fit <- fit_nhpp(d, unname(quantile(d$y, 0.96)), loc_vars = c("x1", "ab"),
+                  penalty = "lasso", penalty_weights = "adaptive",
+                  verbose = FALSE)
+  expect_false("ab" %in% active_covariates(fit))
+  rl <- marginalize(fit, d, TRs = 10, approaches = "C", n_boot = 20,
+                    interactions = list(ab = c("a", "b")))
+  expect_true(is.finite(rl$RL))
+  # a scenario with a wrong covariate value is an error, not a missing level
+  expect_error(marginalize(fit, d, TRs = 10, approaches = "A",
+                           scenarios = list(bad = list(x1 = "a"))),
+               "finite numeric")
 })

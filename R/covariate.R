@@ -33,10 +33,11 @@
 #' @param t Numeric vector of within-year positions (e.g. day of year).
 #' @param period Positive seasonal period. Default \code{365.25}.
 #' @param n_harmonics Positive integer number of harmonic pairs. Default 2.
-#' @param sine Prefix of the sine columns: \code{"sen"} (default, the
-#'   historical margEVT naming) or \code{"sin"}.
+#' @param sine Prefix of the sine columns: \code{"sin"} (default) or
+#'   \code{"sen"}, the naming of versions before 0.8.0, which remains
+#'   recognized everywhere.
 #'
-#' @return A data frame with columns \code{cos1}, \code{sen1} (or
+#' @return A data frame with columns \code{cos1}, \code{sin1} (or
 #'   \code{sin1}), ..., one row per element of \code{t}.
 #'
 #' @examples
@@ -46,7 +47,7 @@
 #'
 #' @export
 seasonal_harmonics <- function(t, period = 365.25, n_harmonics = 2L,
-                               sine = c("sen", "sin")) {
+                               sine = c("sin", "sen")) {
   sine <- match.arg(sine)
   if (!is.numeric(t) || any(!is.finite(t)))
     stop("seasonal_harmonics: `t` must be a finite numeric vector.")
@@ -68,7 +69,7 @@ seasonal_harmonics <- function(t, period = 365.25, n_harmonics = 2L,
 #'
 #' Constructs a data frame with \code{n_obs} rows containing all columns
 #' required by a fitted \code{nhpp_fit} model. The default seasonal columns
-#' (\code{cos1}, \code{sen1}, \code{cos2}, \code{sen2}) and any other
+#' (\code{cos1}, \code{sin1}, \code{cos2}, \code{sin2}) and any other
 #' harmonic column required by the model (\code{cos<k>}, \code{sin<k>},
 #' \code{sen<k>}) are computed automatically with \code{period} (see
 #' \code{\link{seasonal_harmonics}}). Any other required column is filled from
@@ -96,8 +97,8 @@ seasonal_harmonics <- function(t, period = 365.25, n_harmonics = 2L,
 #' n <- 3650
 #' df <- cbind(data.frame(x = rnorm(n)), seasonal_harmonics(rep(1:365, 10)))
 #' df$y <- 10 + df$x + 3 * df$cos1 + rexp(n, 1 / 3)
-#' fit <- fit_nhpp(df, threshold = 20, loc_vars = c("x", "cos1", "sen1"),
-#'                 free_vars = c("cos1", "sen1"), penalty = "none",
+#' fit <- fit_nhpp(df, threshold = 20, loc_vars = c("x", "cos1", "sin1"),
+#'                 free_vars = c("cos1", "sin1"), penalty = "none",
 #'                 verbose = FALSE)
 #' head(build_cov_annual(fit, list(x = 0.5), n_obs = 365))
 #'
@@ -142,7 +143,10 @@ build_cov_annual <- function(fit, cov_vals = list(), n_obs = NULL,
   need_cols <- need_cols[need_cols != "(Intercept)"]
 
   t_grid <- seq_len(n_obs)
-  harmonic_cols <- unique(c("cos1", "sen1", "cos2", "sen2",
+  # the first two harmonic pairs are always provided, with the sine
+  # spelling of the fit (sin<k>, or sen<k> for models built with it)
+  sine <- if (any(grepl("^sen[1-9]", need_cols))) "sen" else "sin"
+  harmonic_cols <- unique(c("cos1", paste0(sine, 1), "cos2", paste0(sine, 2),
                             need_cols[.is_harmonic(need_cols)]))
   df <- as.data.frame(stats::setNames(
     lapply(harmonic_cols, .harmonic_column, t = t_grid, period = period),
@@ -225,7 +229,8 @@ build_cov_annual <- function(fit, cov_vals = list(), n_obs = NULL,
 #' @param free_cols Character vector of column names to always exclude from
 #'   the result (intercept and seasonality terms are always excluded).
 #'   Default \code{NULL}.
-#' @param tol Numeric. Coefficients smaller than this in absolute value are
+#' @param tol Numeric. Coefficients smaller than this in absolute value (on the
+#'   standardized scale for fits with \code{standardize = TRUE}) are
 #'   treated as zero. If \code{NULL}, inherits \code{fit$active_tol}; legacy
 #'   objects fall back to \code{1e-2}.
 #'
@@ -248,18 +253,13 @@ active_covariates <- function(fit, free_cols = NULL, tol = NULL) {
   tol <- .fit_tol(fit, tol, "active_covariates")
 
   dm  <- fit$dm
-  par <- fit$par
 
   p_mu  <- ncol(dm$X_mu)
   p_sig <- ncol(dm$X_sigma)
   p_xi  <- ncol(dm$X_xi)
 
-  # A refitted model keeps its selected set (see .active_parameter_mask()).
-  big <- abs(par) > tol
-  if (!is.null(fit$active_set) && isTRUE(all.equal(tol, fit$active_tol))) {
-    pen <- .penalized_parameter_indices(fit)
-    big[pen] <- fit$active_set[pen]
-  }
+  # Standardized scale and the selected set of a refit are handled there.
+  big <- .active_parameter_mask(fit, tol)
   beta <- list(
     stats::setNames(big[seq_len(p_mu)], colnames(dm$X_mu)),
     stats::setNames(big[p_mu + seq_len(p_sig)], colnames(dm$X_sigma)),

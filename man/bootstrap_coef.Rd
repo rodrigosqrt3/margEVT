@@ -33,7 +33,9 @@ timing of exceedances and resamples only their sizes (a bootstrap
 conditional on the occurrence pattern); \code{"simulated"} draws, in
 every period, an exceedance with probability
 \eqn{1 - \exp(-\tau_t / n_y)} under the fitted model before drawing its
-size, so the uncertainty about the exceedance rate is also propagated.}
+size, so the uncertainty about the exceedance rate is also propagated.
+The default, \code{NULL}, is \code{"fixed"} for percentile intervals and
+\code{"simulated"} for bootstrap-t intervals.}
 
 \item{cores}{Positive integer number of worker processes. Default \code{1L}.}
 

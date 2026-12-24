@@ -9,7 +9,8 @@
 \arguments{
 \item{object}{An \code{nhpp_fit} object.}
 
-\item{tol}{Numeric. Coefficients smaller than this in absolute value are
+\item{tol}{Numeric. Coefficients smaller than this in absolute value (on the
+standardized scale for fits with \code{standardize = TRUE}) are
 treated as zero. If \code{NULL}, inherits \code{object$active_tol};
 legacy objects fall back to \code{1e-2}.}
 

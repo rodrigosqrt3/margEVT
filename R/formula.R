@@ -2,8 +2,8 @@
 # formula.R
 # Formula interface of fit_nhpp() (gamlss style).
 #
-#   fit_nhpp(prec ~ cos1 + sen1 + MEI, data = dados, threshold = u,
-#            scale = ~ MEI, shape = ~ 1, free = ~ cos1 + sen1)
+#   fit_nhpp(prec ~ cos1 + sin1 + MEI, data = dados, threshold = u,
+#            scale = ~ MEI, shape = ~ 1, free = ~ cos1 + sin1)
 #
 # The formulas are translated into the character interface (loc_vars,
 # scale_vars, shape_vars, free_vars) and a data frame whose response column

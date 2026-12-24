@@ -59,13 +59,12 @@
 # a threshold below the lower endpoint (xi_t > 0), or xi_t < shape_lower.
 #
 # This is the fast path, used for every evaluation: one compiled pass over
-# the observations (nhpp_eval_cpp() in src/kernels.cpp), which computes
-# z_u, log z_u and tau once and obtains z_u^(-1/xi - 1) as tau / z_u.
-# Outside the support it returns 1e9 directly when only the value is
-# requested (line-search trials); with grad = TRUE, and whenever some
-# |xi_t| < 1e-6 (Gumbel limits), it defers to .nhpp_eval_ref(), so the
-# masked gradient and the Gumbel expressions are unchanged. Both agree to
-# rounding error (test-likelihood.R).
+# the observations (nhpp_eval_cpp() in src/kernels.cpp). Outside the support
+# it returns 1e9 directly when only the value is requested (line-search
+# trials); with grad = TRUE it defers to .nhpp_eval_ref() for the masked
+# gradient. Both use forms that are continuous through the Gumbel limit
+# xi_t = 0 (see .log1p_ratio() and .psi1()) and agree to rounding error
+# (test-likelihood.R).
 .nhpp_eval <- function(par, dm, y, threshold, obs_per_year = 365.25,
                        grad = TRUE, shape_lower = -Inf) {
   grad <- isTRUE(grad)
@@ -73,14 +72,40 @@
                      as.numeric(y), as.numeric(threshold),
                      as.numeric(obs_per_year), grad, as.numeric(shape_lower))
   if (r$status == 0L) return(list(value = r$value, grad = r$grad))
-  if (r$status == 1L && !grad) return(list(value = 1e9, grad = NULL))
+  if (!grad) return(list(value = 1e9, grad = NULL))
   .nhpp_eval_ref(par, dm, y, threshold, obs_per_year, grad, shape_lower)
 }
 
+# log1p(a) / a, equal to 1 at a = 0: with a = xi w, -w * .log1p_ratio(a) is
+# log [1 + xi w]^(-1/xi), continuous through xi = 0 (where it is -w).
+.log1p_ratio <- function(a) {
+  out <- rep(1, length(a))
+  nz <- a != 0
+  out[nz] <- log1p(a[nz]) / a[nz]
+  out
+}
+
+# psi1(a) = (log1p(a) - a / (1 + a)) / a^2, so that
+# d/dxi log [1 + xi w]^(-1/xi) = w^2 psi1(xi w). The closed form cancels for
+# small a; there the Taylor series sum_j (-1)^j (j+1)/(j+2) a^j is used.
+.psi1 <- function(a) {
+  out <- numeric(length(a))
+  small <- abs(a) < 0.05
+  j <- 15:0
+  coef <- (-1)^j * (j + 1) / (j + 2)
+  if (any(small)) {
+    s <- numeric(sum(small))
+    for (cj in coef) s <- cj + a[small] * s
+    out[small] <- s
+  }
+  big <- !small
+  out[big] <- (log1p(a[big]) - a[big] / (1 + a[big])) / a[big]^2
+  out
+}
+
 # Reference implementation (used by .nhpp_eval() for support violations with
-# grad = TRUE and for Gumbel coordinates). The gradient uses the support
-# masks; tau_t and its derivatives vanish continuously at z_u = 0 when
-# -1 < xi_t < 0.
+# grad = TRUE, and by the tests). The gradient uses the support masks; tau_t
+# and its derivatives vanish continuously at z_u = 0 when -1 < xi_t < 0.
 .nhpp_eval_ref <- function(par, dm, y, threshold, obs_per_year = 365.25,
                            grad = TRUE, shape_lower = -Inf) {
   X_mu    <- dm$X_mu
@@ -99,7 +124,6 @@
   sig_t <- exp(as.numeric(X_sigma %*% beta_sigma))
   xi_t  <- as.numeric(X_xi    %*% beta_xi)
 
-  xi_tol  <- 1e-6
   exc_idx <- which(y > threshold)
 
   # ---- value --------------------------------------------------------------
@@ -109,31 +133,27 @@
       any(xi_t < shape_lower - 1e-10)) {
     value <- 1e9
   } else {
-    z_u    <- 1 + xi_t * (threshold - mu_t) / sig_t
-    gumbel <- abs(xi_t) < xi_tol
-    if (any(!is.finite(z_u)) || any(!gumbel & xi_t > 0 & z_u <= 0)) {
+    wu  <- (threshold - mu_t) / sig_t
+    z_u <- 1 + xi_t * wu
+    if (any(!is.finite(z_u)) || any(xi_t > 0 & z_u <= 0)) {
       value <- 1e9
     } else {
-      tau    <- numeric(n)
-      pos    <- !gumbel & z_u > 0
-      tau[gumbel] <- exp(pmax(-500, -(threshold - mu_t[gumbel]) / sig_t[gumbel]))
-      tau[pos]    <- z_u[pos]^(-1 / xi_t[pos])
+      tau <- numeric(n)
+      pos <- z_u > 0
+      tau[pos] <- exp(-wu[pos] * .log1p_ratio(xi_t[pos] * wu[pos]))
       Lambda <- sum(tau) / obs_per_year
       log_f  <- 0
       if (length(exc_idx) > 0L) {
-        y_e   <- y[exc_idx]
-        mu_e  <- mu_t[exc_idx]
         sig_e <- sig_t[exc_idx]
         xi_e  <- xi_t[exc_idx]
-        z_e   <- 1 + xi_e * (y_e - mu_e) / sig_e
+        we    <- (y[exc_idx] - mu_t[exc_idx]) / sig_e
+        z_e   <- 1 + xi_e * we
         if (any(!is.finite(z_e)) || any(z_e <= 0)) {
           value <- 1e9
         } else {
-          gum_e <- abs(xi_e) < xi_tol
-          lf    <- numeric(length(y_e))
-          lf[ gum_e] <- -log(sig_e[gum_e]) - (y_e[gum_e] - mu_e[gum_e]) / sig_e[gum_e]
-          lf[!gum_e] <- -log(sig_e[!gum_e]) - (1 + 1 / xi_e[!gum_e]) * log(z_e[!gum_e])
-          log_f <- sum(lf)
+          # (1 + 1/xi) log z_e = log1p(xi we) + we * log1p(xi we) / (xi we)
+          a_e <- xi_e * we
+          log_f <- sum(-log(sig_e) - log1p(a_e) - we * .log1p_ratio(a_e))
         }
       }
       if (is.na(value)) value <- Lambda - log_f
@@ -146,63 +166,36 @@
   g_lsig <- numeric(n)
   g_xi   <- numeric(n)
 
-  z_u    <- 1 + xi_t * (threshold - mu_t) / sig_t
-  valid  <- is.finite(z_u) & (z_u > 0)
-  gumbel <- abs(xi_t) < xi_tol
+  wu    <- (threshold - mu_t) / sig_t
+  z_u   <- 1 + xi_t * wu
+  valid <- is.finite(z_u) & (z_u > 0)
 
-  tau <- numeric(n)
-  tau[valid &  gumbel] <- exp(pmax(-500,
-    -(threshold - mu_t[valid & gumbel]) / sig_t[valid & gumbel]))
-  tau[valid & !gumbel] <- z_u[valid & !gumbel]^(-1 / xi_t[valid & !gumbel])
-
-  dL_dmu <- numeric(n)
-  dL_dmu[valid &  gumbel] <- tau[valid & gumbel] / sig_t[valid & gumbel]
-  dL_dmu[valid & !gumbel] <- z_u[valid & !gumbel]^(
-    -1 / xi_t[valid & !gumbel] - 1) / sig_t[valid & !gumbel]
-  g_mu <- g_mu + dL_dmu / obs_per_year
-
-  wu <- (threshold - mu_t) / sig_t
-  dL_dlsig <- numeric(n)
-  dL_dlsig[valid &  gumbel] <- tau[valid & gumbel] * wu[valid & gumbel]
-  dL_dlsig[valid & !gumbel] <- z_u[valid & !gumbel]^(
-    -1 / xi_t[valid & !gumbel] - 1) * wu[valid & !gumbel]
-  g_lsig <- g_lsig + dL_dlsig / obs_per_year
-
-  dL_dxi <- numeric(n)
-  dL_dxi[valid & gumbel] <- 0.5 * tau[valid & gumbel] * wu[valid & gumbel]^2
-  ok_xi <- valid & !gumbel
-  if (any(ok_xi)) {
-    dL_dxi[ok_xi] <- tau[ok_xi] * (
-      log(z_u[ok_xi]) / xi_t[ok_xi]^2 -
-        wu[ok_xi] / (z_u[ok_xi] * xi_t[ok_xi])
-    )
+  if (any(valid)) {
+    a   <- xi_t[valid] * wu[valid]
+    tau <- exp(-wu[valid] * .log1p_ratio(a))
+    g_mu[valid]   <- tau / (sig_t[valid] * z_u[valid]) / obs_per_year
+    g_lsig[valid] <- tau * wu[valid] / z_u[valid] / obs_per_year
+    g_xi[valid]   <- tau * wu[valid]^2 * .psi1(a) / obs_per_year
   }
-  g_xi <- g_xi + dL_dxi / obs_per_year
 
   if (length(exc_idx) > 0L) {
-    y_e   <- y[exc_idx]
-    mu_e  <- mu_t[exc_idx]
     sig_e <- sig_t[exc_idx]
     xi_e  <- xi_t[exc_idx]
-    z_e   <- pmax(1 + xi_e * (y_e - mu_e) / sig_e, 1e-6)
-    gum_e <- abs(xi_e) < xi_tol
-    we    <- (y_e - mu_e) / sig_e
+    we    <- (y[exc_idx] - mu_t[exc_idx]) / sig_e
+    z_raw <- 1 + xi_e * we
+    # Outside the support (z <= 0) the gradient is masked by z >= 1e-6.
+    z_e   <- pmax(z_raw, 1e-6)
 
-    dn_dmu <- numeric(length(exc_idx))
-    dn_dmu[ gum_e] <- -1 / sig_e[gum_e]
-    dn_dmu[!gum_e] <- -(1 + xi_e[!gum_e]) / (sig_e[!gum_e] * z_e[!gum_e])
-    g_mu[exc_idx] <- g_mu[exc_idx] + dn_dmu
-
-    dn_dlsig <- numeric(length(exc_idx))
-    dn_dlsig[ gum_e] <- 1 - we[gum_e]
-    dn_dlsig[!gum_e] <- 1 - (1 + xi_e[!gum_e]) * we[!gum_e] / z_e[!gum_e]
-    g_lsig[exc_idx] <- g_lsig[exc_idx] + dn_dlsig
+    g_mu[exc_idx]   <- g_mu[exc_idx] - (1 + xi_e) / (sig_e * z_e)
+    g_lsig[exc_idx] <- g_lsig[exc_idx] + 1 - (1 + xi_e) * we / z_e
 
     dn_dxi <- numeric(length(exc_idx))
-    dn_dxi[gum_e] <- we[gum_e] - 0.5 * we[gum_e]^2
-    if (any(!gum_e)) {
-      dn_dxi[!gum_e] <- -log(z_e[!gum_e]) / xi_e[!gum_e]^2 +
-        (1 + 1 / xi_e[!gum_e]) * we[!gum_e] / z_e[!gum_e]
+    ok <- is.finite(z_raw) & z_raw >= 1e-6
+    dn_dxi[ok] <- we[ok] / z_e[ok] - we[ok]^2 * .psi1(xi_e[ok] * we[ok])
+    # masked points (outside the support, so xi_e != 0 there)
+    if (any(!ok)) {
+      dn_dxi[!ok] <- -log(z_e[!ok]) / xi_e[!ok]^2 +
+        (1 + 1 / xi_e[!ok]) * we[!ok] / z_e[!ok]
     }
     g_xi[exc_idx] <- g_xi[exc_idx] + dn_dxi
   }

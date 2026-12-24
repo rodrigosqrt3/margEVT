@@ -32,7 +32,8 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
                          scaling = "none", refit = FALSE,
                          par_penalized = NULL, active_set = NULL,
                          call = NULL, solver = "bfgs",
-                         response = "y", formula = NULL) {
+                         response = "y", formula = NULL,
+                         standardize = FALSE, x_scale = NULL) {
   structure(
     list(
       par             = par,
@@ -70,7 +71,9 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
       call            = call,
       solver          = solver,
       response        = response,
-      formula         = formula
+      formula         = formula,
+      standardize     = standardize,
+      x_scale         = x_scale
     ),
     class = "nhpp_fit"
   )
@@ -103,14 +106,57 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
   )
 }
 
+# Standardization of the penalized coefficients (as in glmnet): each
+# penalized column of the design is divided by its standard deviation
+# (denominator n), so that the penalty, the activity tolerance and the KKT
+# check refer to the effect of one standard deviation and do not depend on
+# the units of the covariates. Intercepts and unpenalized (free) columns keep
+# scale 1, as does a constant penalized column. Returns one scale per
+# parameter; coefficients on the original scale are theta_k / s_k.
+.design_scales <- function(dm, penalize_shape) {
+  p_mu  <- ncol(dm$X_mu)
+  p_sig <- ncol(dm$X_sigma)
+  X <- cbind(dm$X_mu, dm$X_sigma, dm$X_xi)
+  s <- rep(1, ncol(X))
+  for (k in .penalized_index(dm, penalize_shape)) {
+    x  <- X[, k]
+    sk <- sqrt(mean((x - mean(x))^2))
+    if (is.finite(sk) && sk > 0) s[k] <- sk
+  }
+  s
+}
+
+# Design with column k divided by s_k (parameters theta_k = beta_k * s_k).
+.scale_design <- function(dm, s) {
+  p_mu  <- ncol(dm$X_mu)
+  p_sig <- ncol(dm$X_sigma)
+  p_xi  <- ncol(dm$X_xi)
+  sc <- function(X, sk) if (all(sk == 1)) X else sweep(X, 2L, sk, "/")
+  dm$X_mu    <- sc(dm$X_mu,    s[seq_len(p_mu)])
+  dm$X_sigma <- sc(dm$X_sigma, s[p_mu + seq_len(p_sig)])
+  dm$X_xi    <- sc(dm$X_xi,    s[p_mu + p_sig + seq_len(p_xi)])
+  dm
+}
+
 # Parameter scales for optim(): s_k = 1 / sqrt(|H_kk|), with H_kk the
 # diagonal curvature of the unpenalized negative log-likelihood at `par`,
-# from one forward difference of the analytical gradient per coordinate.
+# from the analytical Hessian (forward differences of the gradient where the
+# compiled Hessian is not available).
 # BFGS starts from the identity in the scaled coordinates, so a step of the
 # right size is tried first instead of being cut back many times in the line
 # search. Returns NULL (no scaling) if the curvature cannot be computed.
 .par_scale <- function(par, dm, y, threshold, obs_per_year,
                        shape_lower = -Inf) {
+  h <- tryCatch(.nhpp_hessian(par, dm, y, threshold, obs_per_year, shape_lower),
+                error = function(e) NULL)
+  if (!is.null(h) && all(is.finite(h$hessian))) {
+    d <- abs(diag(h$hessian))
+    if (all(is.finite(d)) && any(d > 0)) {
+      d <- pmax(d, 1e-10 * max(d))
+      return(1 / sqrt(d))
+    }
+  }
+  # Fallback: forward differences of the analytical gradient.
   ev <- function(p) .nhpp_eval(p, dm, y, threshold, obs_per_year, grad = TRUE,
                                shape_lower = shape_lower)
   e0 <- ev(par)
@@ -194,7 +240,7 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
     init  <- rep(0, p_mu + p_sig + p_xi)
     if (length(y_exc) > 0L) {
       init[1L]        <- mean(y_exc)
-      init[p_mu + 1L] <- log(max(stats::sd(y_exc), 0.1))
+      init[p_mu + 1L] <- log(max(stats::sd(y_exc), 0.1, na.rm = TRUE))
     }
   }
 
@@ -321,7 +367,8 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
   if (identical(solver, "newton"))
     res1 <- finish(tryCatch(
       .prox_newton(init, dm, y, threshold, pv, obs_per_year, shape_lower,
-                   bmap, tol_abs, active_tol),
+                   bmap, tol_abs, active_tol,
+                   max_iter = as.integer(min(maxit, 200L))),
       error = function(e) NULL))
   if (ok(res1)) {
     # done
@@ -432,11 +479,11 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
 #' zero must satisfy the subgradient condition. The violation is scaled by
 #' the number of exceedances and compared with \code{grad_tol}.
 #'
-#' \strong{Formula interface.} \code{fit_nhpp(prec ~ cos1 + sen1 + MEI,
-#' data = d, threshold = u, scale = ~ MEI, free = ~ cos1 + sen1)} is
+#' \strong{Formula interface.} \code{fit_nhpp(prec ~ cos1 + sin1 + MEI,
+#' data = d, threshold = u, scale = ~ MEI, free = ~ cos1 + sin1)} is
 #' equivalent to the character interface with \code{loc_vars = c("cos1",
-#' "sen1", "MEI")}, \code{scale_vars = "MEI"} and \code{free_vars =
-#' c("cos1", "sen1")}. Terms must be column names of \code{data} (create
+#' "sin1", "MEI")}, \code{scale_vars = "MEI"} and \code{free_vars =
+#' c("cos1", "sin1")}. Terms must be column names of \code{data} (create
 #' transformed or interaction columns first); \code{.} stands for every
 #' column except the response, and intercepts are always included. The
 #' response name is stored in the fit, so later calls such as
@@ -444,14 +491,18 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
 #' \code{backtest()} accept data with the original response column.
 #'
 #' When \code{lambda = "bic"}, the regularization path is evaluated on a
-#' coarse grid followed by a refined grid around the provisional optimum (or
-#' on a user-supplied \code{lambda_grid}). The returned model is the path
+#' coarse grid of 40 penalties from \eqn{\lambda_{\max}} down to
+#' \eqn{10^{-4}\lambda_{\max}}, where \eqn{\lambda_{\max}} is the smallest
+#' penalty at which every penalized coefficient is zero (computed from the
+#' score of the model without penalized covariates, as in \pkg{glmnet}),
+#' followed by a refined grid around the provisional optimum (or on a
+#' user-supplied \code{lambda_grid}). The returned model is the path
 #' solution at the selected penalty, so the reported fit is exactly the one
 #' scored by the BIC.
 #'
 #' @param df Either a data frame containing the response and all covariates,
 #'   with a column named \code{y} (the observations), or a model formula
-#'   for the location parameter, such as \code{prec ~ cos1 + sen1 + MEI},
+#'   for the location parameter, such as \code{prec ~ cos1 + sin1 + MEI},
 #'   used together with \code{data}, \code{scale}, \code{shape} and
 #'   \code{free} (formula interface, see Details).
 #' @param threshold Numeric scalar. The extreme value threshold u.
@@ -478,6 +529,8 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
 #'   for daily data, \code{365.25 / 7} for weekly. Default \code{365.25}.
 #' @param active_tol Positive numeric tolerance used for BIC complexity
 #'   counting, active-covariate extraction, and default coefficient reporting.
+#'   With \code{standardize = TRUE} it applies to the standardized
+#'   coefficients (the effect of one standard deviation of the covariate).
 #'   Default \code{1e-2}.
 #' @param lambda_scaling Character. Scaling used when \code{lambda = "bic"}:
 #'   \code{"common"} (default) applies the same scalar lambda to all parameter
@@ -526,17 +579,16 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
 #'   return levels towards zero effects. \eqn{\lambda} is selected exactly
 #'   as with \code{refit = FALSE}. The penalized solution is kept in
 #'   \code{par_penalized}. Default \code{FALSE}.
-#' @param solver Optimizer. \code{"bfgs"} (default): quasi-Newton on the
-#'   smoothed elastic-net objective, with L-BFGS-B and active-set fallbacks.
-#'   \code{"newton"}: proximal Newton with the analytical Hessian, the exact
-#'   penalty and coordinate descent for the penalized quadratic step, which
-#'   sets penalized coefficients exactly to zero and usually needs far fewer
-#'   likelihood evaluations along a regularization path; it falls back to
-#'   \code{"bfgs"} where it does not apply (Gumbel-limit shapes, a bounded
-#'   shape with shape covariates) or fails the KKT check. Both solve the
-#'   same problem and every reported fit passes the same KKT check, so
-#'   estimates agree within the optimizer tolerance; \code{"bfgs"}
-#'   reproduces results of earlier versions.
+#' @param solver Optimizer. \code{"newton"} (default): proximal Newton with
+#'   the analytical Hessian, the exact elastic-net penalty and coordinate
+#'   descent for the penalized quadratic step, as in \pkg{glmnet}; penalized
+#'   coefficients reach exact zeros, and a regularization path needs far
+#'   fewer likelihood evaluations. It falls back to \code{"bfgs"} where it
+#'   does not apply (a bounded shape with shape covariates) or fails the KKT
+#'   check. \code{"bfgs"}: quasi-Newton on the smoothed elastic-net
+#'   objective, with L-BFGS-B and active-set fallbacks (the default before
+#'   0.8.0). Both solve the same problem and every reported fit passes the
+#'   same KKT check, so estimates agree within the optimizer tolerance.
 #' @param verbose Logical. Print progress during BIC grid search and
 #'   convergence warnings. Default \code{TRUE}.
 #' @param data Data frame for the formula interface. The response may have
@@ -546,8 +598,18 @@ new_nhpp_fit <- function(par, par_oper, dm, threshold, nllh_pen, nllh_raw,
 #'   parameters in the formula interface, e.g. \code{~ MEI + TSA};
 #'   \code{NULL} (default) or \code{~ 1} for a stationary parameter.
 #' @param free One-sided formula (or character vector) of covariates that are
-#'   never penalized, e.g. \code{~ cos1 + sen1}; they must appear in the
+#'   never penalized, e.g. \code{~ cos1 + sin1}; they must appear in the
 #'   location, scale or shape formula.
+#' @param standardize Logical. If \code{TRUE} (default), as in
+#'   \pkg{glmnet}, every penalized covariate column is divided by its
+#'   standard deviation before fitting, so that the penalty, the activity
+#'   tolerance \code{active_tol} and the KKT check do not depend on the
+#'   units of the covariates; coefficients are always returned on the
+#'   original scale. \code{lambda}, \code{lambda_grid} and numeric
+#'   \code{penalty_weights} then refer to the standardized coefficients.
+#'   Intercepts and unpenalized columns are not rescaled, and the setting
+#'   has no effect with \code{penalty = "none"}. \code{FALSE} penalizes the
+#'   coefficients in the units of the data, as in versions before 0.8.0.
 #'
 #' @return An object of class \code{nhpp_fit}. Besides the smooth optimizer
 #'   solution (\code{par}) and the operational activity-thresholded solution
@@ -609,12 +671,13 @@ fit_nhpp <- function(df, threshold,
                      calc_hessian    = FALSE,
                      scaling         = c("auto", "none"),
                      refit           = FALSE,
-                     solver          = c("bfgs", "newton"),
+                     solver          = c("newton", "bfgs"),
                      verbose         = TRUE,
                      data            = NULL,
                      scale           = NULL,
                      shape           = NULL,
-                     free            = NULL) {
+                     free            = NULL,
+                     standardize     = TRUE) {
 
   call <- match.call()
 
@@ -686,6 +749,9 @@ fit_nhpp <- function(df, threshold,
     stop("fit_nhpp: `verbose` must be TRUE or FALSE.")
   if (!is.logical(refit) || length(refit) != 1L || is.na(refit))
     stop("fit_nhpp: `refit` must be TRUE or FALSE.")
+  if (!is.logical(standardize) || length(standardize) != 1L ||
+      is.na(standardize))
+    stop("fit_nhpp: `standardize` must be TRUE or FALSE.")
   if (!is.null(lambda_grid) &&
       (!is.numeric(lambda_grid) || length(lambda_grid) < 2L ||
        any(!is.finite(lambda_grid)) || any(lambda_grid <= 0)))
@@ -763,7 +829,7 @@ fit_nhpp <- function(df, threshold,
     y_exc <- y[y > threshold]
     init  <- rep(0, p_mu + p_sig + p_xi)
     init[1L]        <- mean(y_exc)
-    init[p_mu + 1L] <- log(max(stats::sd(y_exc), 0.1))
+    init[p_mu + 1L] <- log(max(stats::sd(y_exc), 0.1, na.rm = TRUE))
   } else {
     if (!is.numeric(init) || length(init) != length(par_names) ||
         any(!is.finite(init)))
@@ -777,6 +843,18 @@ fit_nhpp <- function(df, threshold,
   }
   init <- as.numeric(init)
   names(init) <- par_names
+
+  # Standardization: the optimization below runs on the design with the
+  # penalized columns divided by their standard deviations (parameters
+  # theta = beta * x_scale); coefficients are mapped back at the end.
+  dm_orig <- dm
+  x_scale <- if (standardize && penalty != "none")
+    .design_scales(dm, penalize_shape) else rep(1, length(par_names))
+  names(x_scale) <- par_names
+  if (any(x_scale != 1)) {
+    dm   <- .scale_design(dm, x_scale)
+    init <- init * x_scale
+  }
   parscale <- if (scaling == "auto")
     .par_scale(init, dm, y, threshold, obs_per_year, shape_lower) else NULL
 
@@ -911,6 +989,20 @@ fit_nhpp <- function(df, threshold,
 
   par_oper <- par_hat
   if (length(small) > 0L) par_oper[small] <- 0
+
+  # Back to the original scale of the covariates.
+  unscale <- function(p) if (is.null(p)) NULL else p / x_scale
+  par_hat       <- unscale(par_hat)
+  par_oper      <- unscale(par_oper)
+  par_penalized <- unscale(par_penalized)
+  if (!is.null(path)) path$coef <- sweep(path$coef, 2L, x_scale, "/")
+  if (!is.null(res$hessian)) {
+    s_h <- if (nrow(res$hessian) == length(x_scale)) x_scale else
+      x_scale[active_set]
+    res$hessian <- res$hessian * outer(s_h, s_h)
+  }
+  dm <- dm_orig
+
   nllh_oper <- pp_nllh(par_oper, dm, y, threshold,
                        lambda = 0, alpha = alpha,
                        pen_xi = penalize_shape,
@@ -959,7 +1051,9 @@ fit_nhpp <- function(df, threshold,
     call            = call,
     solver          = solver,
     response        = if (is.null(formula_info)) "y" else formula_info$response,
-    formula         = if (is.null(formula_info)) NULL else formula_info$formula
+    formula         = if (is.null(formula_info)) NULL else formula_info$formula,
+    standardize     = any(x_scale != 1),
+    x_scale         = x_scale
   )
 }
 

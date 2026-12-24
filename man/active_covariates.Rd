@@ -13,7 +13,8 @@ active_covariates(fit, free_cols = NULL, tol = NULL)
 the result (intercept and seasonality terms are always excluded).
 Default \code{NULL}.}
 
-\item{tol}{Numeric. Coefficients smaller than this in absolute value are
+\item{tol}{Numeric. Coefficients smaller than this in absolute value (on the
+standardized scale for fits with \code{standardize = TRUE}) are
 treated as zero. If \code{NULL}, inherits \code{fit$active_tol}; legacy
 objects fall back to \code{1e-2}.}
 }

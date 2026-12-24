@@ -164,7 +164,8 @@ test_that("bic selection stops early when valley is found (Mocked via testthat 3
       # Encode the path position in the fitted vector. Since selection now
       # recomputes the unpenalized likelihood at the thresholded operational
       # estimator, the likelihood mock below reads this value.
-      par = rep(counter, length(init)),
+      # penalized coefficient (x) at zero, so the path never saturates
+      par = replace(rep(counter, length(init)), 2L, 0),
       nllh_pen = 0,
       nllh_raw = 0,
       hessian = NULL
@@ -175,7 +176,8 @@ test_that("bic selection stops early when valley is found (Mocked via testthat 3
 
   testthat::local_mocked_bindings(
     .fit_at_lambda = mock_fit,
-    pp_nllh = mock_nllh
+    pp_nllh = mock_nllh,
+    .lambda_max_path = function(...) NULL       # the fixed grid
   )
 
   expect_message(
@@ -198,10 +200,11 @@ test_that("the fine grid improves on the coarse optimum (Mocked)", {
   testthat::local_mocked_bindings(
     .fit_at_lambda = function(..., lambda) list(
       converged = TRUE,
-      par = rep(log(lambda[1L]), length(init)),
+      par = replace(rep(log(lambda[1L]), length(init)), 2L, 0),
       nllh_pen = 0, nllh_raw = 0, hessian = NULL
     ),
-    pp_nllh = function(par, ...) 1000 * (unname(par[1L]) - log(3.3))^2
+    pp_nllh = function(par, ...) 1000 * (unname(par[1L]) - log(3.3))^2,
+    .lambda_max_path = function(...) NULL       # the fixed grid
   )
 
   expect_message(
@@ -279,4 +282,51 @@ test_that("user lambda_grid is evaluated in one pass and validated", {
     margEVT:::.select_lambda_bic(dm, df$y, 16, 1, TRUE, c(15, 0, 1, 0),
                                  lambda_grid = c(2, 1), verbose = FALSE),
     "all grid fits failed")
+})
+
+test_that("a saturated path jumps to its end and the fine grid still runs", {
+  s <- make_select_df()
+  dm <- margEVT:::build_design_matrices(s, loc_vars = "x")
+  init <- rep(0, ncol(dm$X_mu) + ncol(dm$X_sigma) + ncol(dm$X_xi))
+  # every coefficient active at every penalty; BIC smallest at the end
+  testthat::local_mocked_bindings(
+    .fit_at_lambda = function(..., lambda) list(
+      converged = TRUE, par = rep(1 + log(lambda[1L]), length(init)),
+      nllh_pen = 0, nllh_raw = 0, hessian = NULL),
+    pp_nllh = function(par, ...) 100 + 10 * unname(par[1L]),
+    .lambda_max_path = function(...) list(lambda_max = 10, start = init)
+  )
+  expect_message(
+    sel <- margEVT:::.select_lambda_bic(
+      dm = dm, y = s$y, threshold = 4, alpha = 1, penalize_shape = TRUE,
+      init = init, verbose = TRUE),
+    regexp = "jumping to the end of the grid")
+  tab <- sel$path$table
+  expect_equal(sum(tab$phase == "coarse"), 3L)        # two points + the end
+  expect_equal(min(tab$lambda[tab$phase == "coarse"]), 1e-3)
+  expect_true(any(tab$phase == "fine"))
+  expect_true(all(is.finite(sel$lambda)))
+})
+
+test_that(".lambda_max_path returns NULL when lambda_max is not defined", {
+  dm <- list()
+  path <- function(pen) margEVT:::.lambda_max_path(
+    dm, 1, 0, 1, FALSE, c(0, 0), function(l) l, pen, NULL, 365, 10, 1e-4,
+    1e-2, -Inf, c(1, 1), "newton")
+  expect_null(path(integer(0L)))
+  testthat::local_mocked_bindings(
+    .subset_design = function(...) NULL,
+    .fit_at_lambda = function(...) list(converged = TRUE, par = 0),
+    .nhpp_eval = function(...) list(value = 1e9, grad = c(0, 0)),
+    .penalty_vectors = function(...) list(lam = c(0, 0), alp = c(1, 1)),
+    .package = "margEVT")
+  expect_null(path(2L))
+  testthat::local_mocked_bindings(
+    .nhpp_eval = function(...) list(value = 1, grad = c(0, 0)),
+    .package = "margEVT")
+  expect_null(path(2L))
+  testthat::local_mocked_bindings(
+    .penalty_vectors = function(...) list(lam = c(1, 1), alp = c(1, 1)),
+    .package = "margEVT")
+  expect_null(path(2L))
 })

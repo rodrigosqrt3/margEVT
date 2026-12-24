@@ -225,3 +225,12 @@ test_that("vcov warns at the shape bound and rejects singular information", {
                   penalty = "none", verbose = FALSE)
   expect_error(suppressWarnings(vcov(fit)), "singular")
 })
+
+test_that("vcov differentiates the gradient when the Hessian is unavailable", {
+  df <- make_pen_df()
+  fit <- fit_nhpp(df, 14, loc_vars = "x1", penalty = "none", verbose = FALSE)
+  V <- vcov(fit)
+  testthat::local_mocked_bindings(.nhpp_hessian = function(...) NULL,
+                                  .package = "margEVT")
+  expect_equal(vcov(fit), V, tolerance = 1e-2)
+})

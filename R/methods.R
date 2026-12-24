@@ -14,7 +14,8 @@
 #' interpretation (see \code{\link{bootstrap_coef}} for conditional intervals).
 #'
 #' @param object An \code{nhpp_fit} object.
-#' @param tol Numeric. Coefficients smaller than this in absolute value are
+#' @param tol Numeric. Coefficients smaller than this in absolute value (on the
+#'   standardized scale for fits with \code{standardize = TRUE}) are
 #'   treated as zero. If \code{NULL}, inherits \code{object$active_tol};
 #'   legacy objects fall back to \code{1e-2}.
 #' @param ... Ignored.
@@ -256,7 +257,14 @@ vcov.nhpp_fit <- function(object, ...) {
                             lambda = 0, obs_per_year = object$obs_per_year)
   gr <- function(p) pp_grad(full(p), object$dm, object$y, object$threshold,
                             lambda = 0, obs_per_year = object$obs_per_year)[keep]
-  H <- stats::optimHess(par[keep], fn, gr)
+  # Analytical observed information; numerical differentiation of the
+  # gradient only where the compiled Hessian does not apply.
+  h <- tryCatch(.nhpp_hessian(par, object$dm, object$y, object$threshold,
+                              object$obs_per_year, -Inf),
+                error = function(e) NULL)
+  H <- if (!is.null(h) && all(is.finite(h$hessian)))
+    h$hessian[keep, keep, drop = FALSE] else
+      stats::optimHess(par[keep], fn, gr)
   H <- (H + t(H)) / 2
   V <- tryCatch(solve(H), error = function(e) NULL)
   if (is.null(V) || any(!is.finite(V)) || any(diag(V) <= 0))
@@ -420,7 +428,7 @@ residuals.nhpp_fit <- function(object, type = c("interarrival", "magnitude"),
   mu <- prm$mu[exc]; sig <- prm$sigma[exc]; xi <- prm$xi[exc]
   beta <- sig + xi * (u - mu)
   w <- (y[exc] - u) / beta
-  ifelse(abs(xi) < 1e-6, w, log1p(xi * w) / xi)
+  w * .log1p_ratio(xi * w)               # log1p(xi w) / xi, xi = 0 included
 }
 
 
@@ -462,12 +470,7 @@ plot.nhpp_fit <- function(x, type = c("intensity", "fitted", "path", "qq"),
   n_y   <- x$obs_per_year
 
   if (type == "intensity") {
-    z_u    <- 1 + xi_t * (u - mu_t) / sig_t
-    rate_t <- ifelse(
-      abs(xi_t) < 1e-6,
-      exp(pmax(-500, -(u - mu_t) / sig_t)),
-      ifelse(z_u <= 0, 0, exp((-1 / xi_t) * log(pmax(z_u, 1e-300))))
-    )
+    rate_t <- .tail_measure_at_level(u, mu_t, sig_t, xi_t)
     graphics::plot(
       cumsum(rate_t) / n_y, type = "l", col = "#2C3E50", lwd = 1.5,
       main = "Integrated Intensity Measure Over Time",

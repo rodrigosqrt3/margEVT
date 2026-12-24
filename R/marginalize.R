@@ -17,38 +17,33 @@
 # .tail_measure_at_level()
 # Evaluates [1 + xi * (z - mu) / sigma]^(-1/xi), with the correct endpoint
 # convention. Below the lower endpoint for xi > 0 the measure is infinite;
-# above the upper endpoint for xi < 0 it is zero.
+# above the upper endpoint for xi < 0 it is zero. It is computed as
+# exp(-w * log1p(xi w) / (xi w)), w = (z - mu) / sigma, which is continuous
+# through the Gumbel limit xi = 0 (where it is exp(-w)).
 # -----------------------------------------------------------------------------
-.tail_measure_at_level <- function(z, mu_t, sigma_t, xi_t, xi_tol = 1e-6) {
-  inner <- 1 + xi_t * (z - mu_t) / sigma_t
+.tail_measure_at_level <- function(z, mu_t, sigma_t, xi_t) {
+  w     <- (z - mu_t) / sigma_t
+  inner <- 1 + xi_t * w
   out   <- rep(NA_real_, length(inner))
+  ok    <- is.finite(inner) & is.finite(xi_t)
 
-  gumbel <- is.finite(xi_t) & abs(xi_t) < xi_tol
-  out[gumbel] <- exp(pmax(-500, -(z - mu_t[gumbel]) / sigma_t[gumbel]))
-
-  regular <- is.finite(inner) & is.finite(xi_t) & !gumbel & inner > 0
-  out[regular] <- exp((-1 / xi_t[regular]) * log(inner[regular]))
-
-  below_lower <- is.finite(inner) & !gumbel & inner <= 0 & xi_t > 0
-  above_upper <- is.finite(inner) & !gumbel & inner <= 0 & xi_t < 0
-  out[below_lower] <- Inf
-  out[above_upper] <- 0
-
+  regular <- ok & inner > 0
+  out[regular] <- exp(-w[regular] * .log1p_ratio(xi_t[regular] * w[regular]))
+  out[ok & inner <= 0 & xi_t > 0] <- Inf     # below the lower endpoint
+  out[ok & inner <= 0 & xi_t < 0] <- 0       # above the upper endpoint
   out
 }
 
 # Derivative of the tail measure with respect to the level z (non-positive).
 # Zero above a finite upper endpoint; below a lower endpoint the annual
 # probability is zero, so the contribution is irrelevant and set to zero.
-.tail_measure_derivative <- function(z, mu_t, sigma_t, xi_t, xi_tol = 1e-6) {
-  inner <- 1 + xi_t * (z - mu_t) / sigma_t
+.tail_measure_derivative <- function(z, mu_t, sigma_t, xi_t) {
+  w     <- (z - mu_t) / sigma_t
+  inner <- 1 + xi_t * w
   out   <- numeric(length(inner))
-  gumbel  <- abs(xi_t) < xi_tol
-  regular <- !gumbel & inner > 0
-  out[gumbel] <- -exp(pmax(-500, -(z - mu_t[gumbel]) / sigma_t[gumbel])) /
-    sigma_t[gumbel]
-  out[regular] <- -exp((-1 / xi_t[regular] - 1) * log(inner[regular])) /
-    sigma_t[regular]
+  regular <- is.finite(inner) & inner > 0
+  out[regular] <- -exp(-w[regular] * .log1p_ratio(xi_t[regular] * w[regular])) /
+    (inner[regular] * sigma_t[regular])
   out
 }
 
@@ -100,7 +95,9 @@
 # and memoized by level, so that the brackets shared by several return
 # periods and the final evaluation at each root are computed only once.
 # `fd(z)` returns c(G, dG); `se(z)` the Monte Carlo standard error at z.
-.level_curve <- function(params, n_obs, n_rows = n_obs) {
+# With `index`, the stack holds each distinct path once and `index` lists the
+# paths of the sample (with repetitions, as in resampled years).
+.level_curve <- function(params, n_obs, n_rows = n_obs, index = NULL) {
   n_rows <- .validate_param_stack(params$mu, params$sigma, params$xi, n_rows)
   mu <- as.numeric(params$mu)
   sg <- as.numeric(params$sigma)
@@ -111,6 +108,7 @@
     p <- cache[[key]]
     if (is.null(p)) {
       p <- marg_paths_cpp(z, mu, sg, xi, n_rows, n_obs, TRUE)
+      if (!is.null(index)) p <- list(G = p$G[index], dG = p$dG[index])
       assign(key, p, envir = cache)
     }
     p
@@ -195,9 +193,13 @@
 
 # Return levels and Monte Carlo standard errors for one parameter stack.
 .rl_from_params <- function(params, TRs, z_lo, z_hi, tol, n_obs,
-                            with_se = TRUE) {
-  # invalid parameters give missing levels, as a failed root search does
-  curve <- tryCatch(.level_curve(params, n_obs), error = function(e) NULL)
+                            with_se = TRUE, index = NULL) {
+  # `params` is evaluated here so that errors in building the covariates are
+  # reported; only invalid parameter values give missing levels, as a failed
+  # root search does
+  force(params)
+  curve <- tryCatch(.level_curve(params, n_obs, index = index),
+                    error = function(e) NULL)
   if (is.null(curve))
     return(list(rl = rep(NA_real_, length(TRs)), se = rep(NA_real_, length(TRs))))
   rl <- .solve_return_levels(TRs, curve, z_lo, z_hi, tol)
@@ -236,8 +238,11 @@
 
   design_cols <- unique(c(colnames(fit$dm$X_mu), colnames(fit$dm$X_sigma),
                           colnames(fit$dm$X_xi)))
-  inactive <- setdiff(design_cols[design_cols != "(Intercept)" &
-                                    !.is_harmonic(design_cols)],
+  # inputs of an interaction with a zero coefficient are not required, but
+  # the block builder needs a value for them
+  columns <- c(design_cols, unlist(interactions, use.names = FALSE))
+  inactive <- setdiff(columns[columns != "(Intercept)" &
+                                !.is_harmonic(columns)],
                       c(required, interaction_outputs, names(fixed)))
   zero_fill <- stats::setNames(as.list(rep(0, length(inactive))), inactive)
   build <- function(vals)
@@ -450,7 +455,7 @@ marginalize <- function(fit, data,
   if (!is.finite(n_boot) || n_boot < 1L)
     stop("marginalize: `n_boot` must be a positive integer.")
   z_lo   <- fit$threshold
-  z_hi   <- if (is.null(z_hi)) 3 * max(data$y, na.rm = TRUE) else z_hi
+  z_hi   <- if (is.null(z_hi)) .default_z_hi(data$y, z_lo) else z_hi
   if (!is.numeric(z_hi) || length(z_hi) != 1L || !is.finite(z_hi) ||
       z_hi <= z_lo)
     stop("marginalize: `z_hi` must be a finite value greater than the threshold.")
@@ -502,33 +507,42 @@ marginalize <- function(fit, data,
 
     if (length(required_covariates) == 0L) {
       # No time-varying covariates to resample: every year is identical.
-      cov_C <- rep(list(list()), n_boot)
+      cov_C <- list(list())
+      index <- rep(1L, n_boot)
     } else {
       col_need   <- unique(c(year_col, required_covariates))
       df_valid   <- data[stats::complete.cases(data[, col_need, drop = FALSE]),
                          col_need, drop = FALSE]
       years_hist <- unique(df_valid[[year_col]])
 
-      cov_C <- .with_preserved_seed(seed, {
-        lapply(seq_len(n_boot), function(i) {
-          yr    <- sample(years_hist, 1L)
-          df_yr <- df_valid[df_valid[[year_col]] == yr,
-                            required_covariates, drop = FALSE]
-          df_yr <- utils::head(df_yr, n_obs)
-          if (nrow(df_yr) < n_obs) return(NULL)
-          df_yr
-        })
+      # sample.int(), not sample(years_hist): with a single numeric year the
+      # latter would draw from 1:year
+      drawn <- .with_preserved_seed(seed, {
+        vapply(seq_len(n_boot),
+               function(i) sample.int(length(years_hist), 1L), integer(1L))
       })
-      cov_C <- Filter(Negate(is.null), cov_C)
+      # each drawn year is evaluated once; repetitions enter through `index`
+      uniq <- unique(drawn)
+      blocks <- lapply(uniq, function(k) {
+        df_yr <- df_valid[df_valid[[year_col]] == years_hist[k],
+                          required_covariates, drop = FALSE]
+        df_yr <- utils::head(df_yr, n_obs)
+        if (nrow(df_yr) < n_obs) return(NULL)
+        df_yr
+      })
+      complete <- !vapply(blocks, is.null, logical(1L))
+      cov_C <- blocks[complete]
+      index <- match(drawn, uniq[complete])
+      index <- index[!is.na(index)]
 
-      if (length(cov_C) == 0L)
+      if (length(index) == 0L)
         stop("marginalize: approach C produced no valid bootstrap years.")
     }
 
     results[["C"]] <- out_rows(
       "C", "empirical_bootstrap",
       .rl_from_params(predict_params(fit, cb$build_stack(cov_C)), TRs, z_lo,
-                      z_hi, tol_root, n_obs))
+                      z_hi, tol_root, n_obs, index = index))
   }
 
   out <- do.call(rbind, results)

@@ -9,8 +9,9 @@ bic_nhpp(fit, tol = NULL)
 \arguments{
 \item{fit}{An \code{nhpp_fit} object.}
 
-\item{tol}{Numeric. Coefficients smaller than this are counted as zero
-for the active parameter count. If \code{NULL}, inherits
+\item{tol}{Numeric. Coefficients smaller than this in absolute value (on
+the standardized scale for fits with \code{standardize = TRUE}) are
+counted as zero for the active parameter count. If \code{NULL}, inherits
 \code{fit$active_tol}; legacy objects fall back to \code{1e-2}.}
 }
 \value{

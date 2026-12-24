@@ -103,8 +103,8 @@ range(table(d$year))
 #> [1] 365 366
 ```
 
-`seasonal_harmonics()` builds the annual cycle (`cos1`, `sen1`, `cos2`,
-`sen2`) from the day of the year, with the same convention that the
+`seasonal_harmonics()` builds the annual cycle (`cos1`, `sin1`, `cos2`,
+`sin2`) from the day of the year, with the same convention that the
 package uses when it rebuilds whole years of covariates later.
 
 ## Threshold and clustering
@@ -153,7 +153,7 @@ A model with only the seasonal cycle is the natural reference:
 
 
 ``` r
-fit0 <- fit_nhpp(prec ~ cos1 + sen1 + cos2 + sen2, data = d, threshold = u,
+fit0 <- fit_nhpp(prec ~ cos1 + sin1 + cos2 + sin2, data = d, threshold = u,
                  penalty = "none", verbose = FALSE)
 fit0
 #> -- nhpp_fit --------------------------------------
@@ -162,15 +162,16 @@ fit0
 #>   Lambda       : 0
 #>   Alpha        : 0.5
 #>   Converged    : TRUE
+#>   Solver       : proximal Newton
 #>   nllh (raw)   : 356.7629
 #>   nllh (pen)   : 356.7629
 #>   obs/year     : 365.25
 #>   Active params: 7 of 7
 #>   Coefficients (non-zero):
-#>    mu.(Intercept)           mu.cos1           mu.sen1           mu.cos2 
-#>          68.61816          19.20650           8.23738           0.52687 
-#>           mu.sen2 sigma.(Intercept)    xi.(Intercept) 
-#>           1.85476           2.88006          -0.15374
+#>    mu.(Intercept)           mu.cos1           mu.sin1           mu.cos2 
+#>          68.61816          19.20650           8.23737           0.52687 
+#>           mu.sin2 sigma.(Intercept)    xi.(Intercept) 
+#>           1.85474           2.88006          -0.15374
 ```
 
 ## The covariate model
@@ -188,46 +189,44 @@ coefficients are free of the LASSO shrinkage.
 
 ``` r
 fit <- fit_nhpp(
-  prec ~ cos1 + sen1 + cos2 + sen2 + MEI + RH_lag1 + dP_lag1 + Tmax_lag1 + trend,
+  prec ~ cos1 + sin1 + cos2 + sin2 + MEI + RH_lag1 + dP_lag1 + Tmax_lag1 + trend,
   data = d, threshold = u,
   scale = ~ MEI + RH_lag1 + dP_lag1 + Tmax_lag1,
-  free  = ~ cos1 + sen1 + cos2 + sen2,
+  free  = ~ cos1 + sin1 + cos2 + sin2,
   penalty = "lasso", lambda = "bic", penalty_weights = "adaptive",
   refit = TRUE, verbose = FALSE)
 summary(fit)
 #> -- nhpp_fit summary --------------------------------------
 #>   Threshold      : 35
 #>   Penalty        : lasso
-#>   Lambda         : mu=0.078639, sigma=0.078639, xi=0.078639
+#>   Lambda         : mu=2.5694, sigma=2.5694, xi=2.5694
 #>   Weights        : adaptive: mle
 #>   Alpha          : 1
 #>   Penalize shape : TRUE
 #>   obs/year       : 365.25
 #>   Converged      : TRUE
-#>   KKT violation  : 7.88e-07 (per exceedance)
-#>   nllh (raw)     : 337.5997
-#>   nllh (pen)     : 338.0620
-#>   Exceedances    : 118 | BIC: 737.218
+#>   KKT violation  : 2.98e-08 (per exceedance)
+#>   nllh (raw)     : 340.6063
+#>   nllh (pen)     : 347.7250
+#>   Exceedances    : 118 | BIC: 733.690
 #> 
-#>   Active coefficients (13 of 16):
+#>   Active coefficients (11 of 16):
 #>                   Estimate
-#> mu.(Intercept)    70.73806
-#> mu.cos1           12.18823
-#> mu.sen1            6.25638
-#> mu.cos2            2.80776
-#> mu.sen2            3.41338
-#> mu.MEI             9.06927
-#> mu.RH_lag1         5.60279
-#> mu.Tmax_lag1      10.27378
-#> sigma.(Intercept)  2.86162
-#> sigma.MEI          0.16256
-#> sigma.RH_lag1     -0.19850
-#> sigma.dP_lag1      0.27256
-#> xi.(Intercept)    -0.29068
+#> mu.(Intercept)    70.95437
+#> mu.cos1           13.70816
+#> mu.sin1            7.22673
+#> mu.cos2            2.34132
+#> mu.sin2            3.77588
+#> mu.MEI             4.07388
+#> mu.Tmax_lag1       7.67147
+#> sigma.(Intercept)  2.84402
+#> sigma.RH_lag1     -0.26022
+#> sigma.dP_lag1      0.27588
+#> xi.(Intercept)    -0.29251
 #> 
-#>   Shrunk to zero : mu.dP_lag1, mu.trend, sigma.Tmax_lag1
+#>   Shrunk to zero : mu.RH_lag1, mu.dP_lag1, mu.trend, sigma.MEI, sigma.Tmax_lag1
 active_covariates(fit)
-#> [1] "MEI"       "RH_lag1"   "Tmax_lag1" "dP_lag1"
+#> [1] "MEI"       "Tmax_lag1" "RH_lag1"   "dP_lag1"
 ```
 
 
@@ -245,13 +244,13 @@ marks the selected penalty. The solution is certified by the
 Karush-Kuhn-Tucker conditions of the penalized problem (`fit$kkt`).
 
 The covariate model improves on the stationary one, with a BIC lower by
-9.7:
+13.2:
 
 
 ``` r
 c(stationary = BIC(fit0), covariates = BIC(fit))
 #> stationary covariates 
-#>   746.9205   737.2184
+#>   746.9205   733.6901
 ```
 
 ### How stable is the selection?
@@ -267,7 +266,7 @@ active_covariates(fit_alt)
 #> [1] "RH_lag1" "dP_lag1"
 c(main = BIC(fit), trend_in_scale = BIC(fit_alt))
 #>           main trend_in_scale 
-#>       737.2184       733.3226
+#>       733.6901       733.3226
 ```
 
 The alternative specification selects a smaller model and reaches a
@@ -284,19 +283,17 @@ Wald intervals, conditional on the selected model:
 ``` r
 round(confint(fit), 3)
 #>                    2.5 % 97.5 %
-#> mu.(Intercept)    64.019 77.457
-#> mu.cos1            3.408 20.968
-#> mu.sen1           -0.475 12.988
-#> mu.cos2           -3.771  9.386
-#> mu.sen2           -3.500 10.327
-#> mu.MEI             2.233 15.906
-#> mu.RH_lag1        -2.130 13.336
-#> mu.Tmax_lag1       2.571 17.976
-#> sigma.(Intercept)  2.707  3.016
-#> sigma.MEI          0.012  0.314
-#> sigma.RH_lag1     -0.364 -0.033
-#> sigma.dP_lag1      0.129  0.416
-#> xi.(Intercept)    -0.440 -0.141
+#> mu.(Intercept)    65.043 76.866
+#> mu.cos1            5.297 22.119
+#> mu.sin1            0.419 14.035
+#> mu.cos2           -4.231  8.913
+#> mu.sin2           -3.337 10.889
+#> mu.MEI            -1.059  9.207
+#> mu.Tmax_lag1       1.678 13.665
+#> sigma.(Intercept)  2.701  2.987
+#> sigma.RH_lag1     -0.401 -0.119
+#> sigma.dP_lag1      0.137  0.415
+#> xi.(Intercept)    -0.432 -0.153
 ```
 
 ## Diagnostics
@@ -360,9 +357,9 @@ rl_A <- marginalize(fit, d, TRs = c(2, 10, 50, 100), approaches = "A",
                     scenarios = enso)
 rl_table(rl_A)
 #>   approach scenario      T2      T10      T50     T100
-#> 1        A   LaNina 65.0433  85.3264  97.6137 101.5706
-#> 2        A  Neutral 79.2549 103.9473 118.5305 123.3564
-#> 3        A   ElNino 93.9914 124.5544 141.9390 147.6844
+#> 1        A   LaNina 73.9230  98.6800 113.4773 118.2837
+#> 2        A  Neutral 80.0339 104.7908 119.5881 124.3945
+#> 3        A   ElNino 86.1447 110.9017 125.6989 130.5053
 ```
 
 These are *conditional* levels: each answers "how high, if the whole year
@@ -382,7 +379,7 @@ approach C resamples the observed years.
 gen <- fit_var_generator(fit, d, lag_max = 7)
 gen
 #> VAR(3) covariate generator
-#>   Covariates      : MEI, RH_lag1, Tmax_lag1, dP_lag1
+#>   Covariates      : MEI, Tmax_lag1, RH_lag1, dP_lag1
 #>   Seasonal model  : 2 harmonics, period 365.25
 #>   Spectral radius : 0.9982 (stable)
 sims <- simulate_covariates(gen, n_mc = 1000, seed = 1)
@@ -399,14 +396,14 @@ rl <- marginalize(fit, d, TRs = c(2, 5, 10, 25, 50, 100),
                   scenarios = enso["Neutral"], mc_sample = sims,
                   n_boot = 1000, seed = 1)
 rl_table(rl)
-#>   approach            scenario      T2      T5      T10      T25      T50
-#> 1        A             Neutral 79.2549 95.4403 103.9473 112.8967 118.5305
-#> 2        B       parametric_mc 81.1172 99.4088 110.1608 122.6592 131.3873
-#> 3        C empirical_bootstrap 80.6106 99.1681 110.2060 123.1591 132.2366
+#>   approach            scenario      T2       T5      T10      T25      T50
+#> 1        A             Neutral 80.0339  96.2081 104.7908 113.8914 119.5881
+#> 2        B       parametric_mc 82.4240 100.2379 110.6242 122.6999 131.1580
+#> 3        C empirical_bootstrap 82.0292  99.9476 110.3037 122.1869 130.4242
 #>       T100
-#> 1 123.3564
-#> 2 139.7486
-#> 3 140.8787
+#> 1 124.3945
+#> 2 139.2960
+#> 3 138.3310
 plot(rl)
 ```
 
@@ -417,9 +414,9 @@ plot(rl)
 
 B and C, two different laws for the covariates, give close marginal levels.
 The conditional level at the neutral state is lower, and the gap grows with
-the return period: because the covariates also act on the scale, the
-years with an unusual ENSO state or unusual weather contribute more to the
-upper tail than the average year suggests. This gap does not shrink with
+the return period: because the weather covariates also act on the scale,
+the years with unusual weather contribute more to the upper tail than the
+average year suggests. This gap does not shrink with
 more data; it comes from the definition of the level, not from estimation
 error.
 
@@ -439,16 +436,16 @@ p_exc <- sapply(top, function(z) 1 - mean(annual_prob(fit, z, blocks)))
 data.frame(year = names(top), max_mm = as.numeric(top),
            return_period = round(1 / p_exc))
 #>      year max_mm return_period
-#> 2020 2020  140.8           101
-#> 2025 2025  125.6            30
+#> 2020 2020  140.8           125
+#> 2025 2025  125.6            33
 #> 2019 2019  105.0             7
 ```
 
-The day of 10 February 2020 has an estimated return period of about a
-century. That is unusual for a record of 19 years, but not
+The day of 10 February 2020 has an estimated return period of about
+125 years. That is unusual for a record of 19 years, but not
 implausible: the probability that at least one year in 19
 exceeds a level with that return period is
-17%.
+14%.
 
 ### Scenarios for the covariate law
 
@@ -463,10 +460,14 @@ shifted <- lapply(sims, function(b) { b$MEI <- b$MEI + 0.5; b })
 rl_scen <- marginalize(fit, d, TRs = c(10, 50, 100), approaches = "B",
                        mc_sample = list(historical = sims, shifted = shifted))
 rl_table(rl_scen)
-#>   approach   scenario      T10      T50     T100
-#> 1        B historical 110.1608 131.3873 139.7486
-#> 2        B    shifted 116.3377 139.0063 147.9681
+#>   approach   scenario      T10     T50     T100
+#> 1        B historical 110.6242 131.158 139.2960
+#> 2        B    shifted 112.6611 133.195 141.3329
 ```
+
+The shift raises the 100-year level by
+2 mm, a modest change in line
+with the small ENSO coefficient of the main model.
 
 ## Risk over a planning horizon
 
@@ -484,10 +485,10 @@ hr <- horizon_risk(fit, z = c(100, 120, 140, 160), trajectories = traj)
 hr
 #> Exceedance risk over a horizon of 30 years (300 trajectories)
 #>    z prob_exceed     se_mc expected_years   wait
-#>  100     0.99833 7.102e-05         5.7738  5.205
-#>  120     0.79009 3.274e-03         1.5242 15.570
-#>  140     0.27575 3.363e-03         0.3212 25.776
-#>  160     0.05563 9.886e-04         0.0572 29.184
+#>  100     0.99880 2.385e-05        6.02636  4.984
+#>  120     0.77240 1.394e-03        1.44461 16.047
+#>  140     0.23015 1.077e-03        0.26044 26.515
+#>  160     0.04342 2.640e-04        0.04435 29.366
 plot(hr)
 ```
 
@@ -502,9 +503,9 @@ given probability during the 30 years (Rootzén and Katz, 2013).
 
 ``` r
 design_life_level(fit, traj, prob = c(0.5, 0.1))
-#>   prob horizon      DLL     se_mc
-#> 1  0.5      30 130.5462 0.1550702
-#> 2  0.1      30 153.1445 0.1953937
+#>   prob horizon      DLL      se_mc
+#> 1  0.5      30 128.9717 0.05447411
+#> 2  0.1      30 150.1627 0.06520539
 ```
 
 ## Uncertainty
@@ -525,28 +526,28 @@ b
 #> 
 #> Return levels (approach C):
 #>   TR RL_est  CI_low CI_high n_ok
-#>   10 109.46  94.911  121.02  200
-#>   50 131.18 106.419  148.02  200
-#>  100 139.73 110.752  157.97  200
+#>   10 110.03  96.305  116.28  200
+#>   50 130.12 109.145  137.86  200
+#>  100 138.03 113.212  147.75  200
 #> 
 #> Coefficients:
 #>          parameter estimate   CI_low  CI_high p_zero n_ok
-#>     mu.(Intercept) 70.73806 60.13975 76.85486  0.000  200
-#>            mu.cos1 12.18823  7.84744 19.75455  0.000  200
-#>            mu.sen1  6.25638  1.17179 10.66644  0.000  200
-#>            mu.cos2  2.80776 -2.87101  7.19898  0.000  200
-#>            mu.sen2  3.41338 -2.09556  6.15399  0.000  200
-#>             mu.MEI  9.06927  3.35168 16.14833  0.005  200
-#>         mu.RH_lag1  5.60279 -1.75519 13.96009  0.020  200
-#>         mu.dP_lag1  0.00000 -5.73391  5.66466  0.195  200
-#>       mu.Tmax_lag1 10.27378  0.77777 15.46465  0.000  200
-#>           mu.trend  0.00000 -6.68035  1.08169  0.220  200
-#>  sigma.(Intercept)  2.86162  2.46927  2.95380  0.000  200
-#>          sigma.MEI  0.16256  0.02442  0.32800  0.010  200
-#>      sigma.RH_lag1 -0.19850 -0.45860  0.02802  0.030  200
-#>      sigma.dP_lag1  0.27256  0.11229  0.45379  0.000  200
-#>    sigma.Tmax_lag1  0.00000 -0.30635  0.06952  0.540  200
-#>     xi.(Intercept) -0.29068 -0.50000 -0.19563  0.000  200
+#>     mu.(Intercept) 70.95437 64.04892 75.43766  0.000  200
+#>            mu.cos1 13.70816  7.27167 20.05562  0.000  200
+#>            mu.sin1  7.22673  3.16449 11.26618  0.000  200
+#>            mu.cos2  2.34132 -1.56403  7.43582  0.000  200
+#>            mu.sin2  3.77588 -1.32754  6.58666  0.000  200
+#>             mu.MEI  4.07388  0.00000  9.52371  0.120  200
+#>         mu.RH_lag1  0.00000  0.00000 12.49267  0.815  200
+#>         mu.dP_lag1  0.00000  0.00000  0.00000  1.000  200
+#>       mu.Tmax_lag1  7.67147  3.06209 14.17427  0.015  200
+#>           mu.trend  0.00000  0.00000  0.00000  1.000  200
+#>  sigma.(Intercept)  2.84402  2.52010  2.93472  0.000  200
+#>          sigma.MEI  0.00000  0.00000  0.17666  0.870  200
+#>      sigma.RH_lag1 -0.26022 -0.39193 -0.07243  0.005  200
+#>      sigma.dP_lag1  0.27588  0.21385  0.37557  0.000  200
+#>    sigma.Tmax_lag1  0.00000  0.00000  0.00000  1.000  200
+#>     xi.(Intercept) -0.29251 -0.50000 -0.19686  0.000  200
 ```
 
 The intervals are conditional on the selected model and on the observed
@@ -580,7 +581,7 @@ bt
 #> 
 #> Tail-conditional PIT, Kolmogorov-Smirnov (exploratory):
 #>  approach n D_statistic p_value not_rejected
-#>         C 9      0.2652  0.4732         TRUE
+#>         C 9      0.2841   0.388         TRUE
 ```
 
 Approach B can be validated in the same way (`approaches = c("B", "C")`),
@@ -598,13 +599,16 @@ demanding test.
 * The adaptive LASSO kept a small set of physically sensible covariates:
   ENSO and the humidity, pressure change and temperature of the previous
   day; with 19 years, the selection is sensitive to the specification.
-* In the main model, ENSO changes the conditional 10-year level
-  substantially between La Niña and El Niño years.
+* In the main model, ENSO moves the conditional 10-year level from
+  99 mm in a La Niña year to
+  111 mm in an El Niño year, an effect that
+  the stability check shows to be uncertain with this record.
 * The marginal levels from the VAR generator (B) and from the observed
   years (C) agree, and both are above the conditional level of an average
   year, increasingly so at long return periods.
 * The largest day of the record (10 February 2020) has a return period of
-  about a century under the fitted model, rare but plausible in 19 years.
+  about 125 years under the fitted model, rare but
+  plausible in 19 years.
 * The diagnostics show some residual clustering between events, a
   limitation to keep in mind when reading the intervals.
 
@@ -613,7 +617,7 @@ demanding test.
 
 ``` r
 packageVersion("margEVT")
-#> [1] '0.7.0'
+#> [1] '0.7.0.9000'
 sessionInfo()$R.version$version.string
 #> [1] "R version 4.6.2 (2026-10-29 ucrt)"
 ```

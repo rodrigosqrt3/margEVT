@@ -233,7 +233,7 @@ backtest <- function(fit, data, varname,
     NULL
   window_lambda <- if (reselect_lambda && fit$penalty != "none") "bic" else
     fit$lambda
-  z_hi <- max(data[[varname]], na.rm = TRUE) * 3
+  z_hi <- .default_z_hi(data[[varname]], fit$threshold)
   covariate_cols <- model_cols[model_cols != "(Intercept)" &
                                  !.is_harmonic(model_cols)]
 
@@ -509,7 +509,7 @@ backtest <- function(fit, data, varname,
 
   cov_list <- .with_preserved_seed(seed, {
     lapply(seq_len(n_boot), function(i) {
-      yr    <- sample(anos_disp, 1L)
+      yr    <- anos_disp[sample.int(length(anos_disp), 1L)]
       df_yr <- df_cov[df_cov[[year_col]] == yr, ac_in_data, drop = FALSE]
       df_yr <- df_yr[stats::complete.cases(df_yr), , drop = FALSE]
       df_yr <- utils::head(df_yr, n_obs)

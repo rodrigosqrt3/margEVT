@@ -8,7 +8,7 @@ seasonal_harmonics(
   t,
   period = 365.25,
   n_harmonics = 2L,
-  sine = c("sen", "sin")
+  sine = c("sin", "sen")
 )
 }
 \arguments{
@@ -18,11 +18,12 @@ seasonal_harmonics(
 
 \item{n_harmonics}{Positive integer number of harmonic pairs. Default 2.}
 
-\item{sine}{Prefix of the sine columns: \code{"sen"} (default, the
-historical margEVT naming) or \code{"sin"}.}
+\item{sine}{Prefix of the sine columns: \code{"sin"} (default) or
+\code{"sen"}, the naming of versions before 0.8.0, which remains
+recognized everywhere.}
 }
 \value{
-A data frame with columns \code{cos1}, \code{sen1} (or
+A data frame with columns \code{cos1}, \code{sin1} (or
   \code{sin1}), ..., one row per element of \code{t}.
 }
 \description{

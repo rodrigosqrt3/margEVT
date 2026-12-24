@@ -64,11 +64,63 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// psi_cpp
+NumericVector psi_cpp(NumericVector a, int order);
+RcppExport SEXP _margEVT_psi_cpp(SEXP aSEXP, SEXP orderSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type a(aSEXP);
+    Rcpp::traits::input_parameter< int >::type order(orderSEXP);
+    rcpp_result_gen = Rcpp::wrap(psi_cpp(a, order));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cd_quadratic_cpp
+NumericVector cd_quadratic_cpp(NumericVector theta, NumericVector g, NumericMatrix H, NumericVector l1, NumericVector l2, NumericVector lower, int max_sweeps, double tol);
+RcppExport SEXP _margEVT_cd_quadratic_cpp(SEXP thetaSEXP, SEXP gSEXP, SEXP HSEXP, SEXP l1SEXP, SEXP l2SEXP, SEXP lowerSEXP, SEXP max_sweepsSEXP, SEXP tolSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type g(gSEXP);
+    Rcpp::traits::input_parameter< NumericMatrix >::type H(HSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type l1(l1SEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type l2(l2SEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type lower(lowerSEXP);
+    Rcpp::traits::input_parameter< int >::type max_sweeps(max_sweepsSEXP);
+    Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
+    rcpp_result_gen = Rcpp::wrap(cd_quadratic_cpp(theta, g, H, l1, l2, lower, max_sweeps, tol));
+    return rcpp_result_gen;
+END_RCPP
+}
+// hess_blocks_cpp
+NumericMatrix hess_blocks_cpp(NumericMatrix Xm, NumericMatrix Xs, NumericMatrix Xx, NumericVector hmm, NumericVector hms, NumericVector hmx, NumericVector hss, NumericVector hsx, NumericVector hxx);
+RcppExport SEXP _margEVT_hess_blocks_cpp(SEXP XmSEXP, SEXP XsSEXP, SEXP XxSEXP, SEXP hmmSEXP, SEXP hmsSEXP, SEXP hmxSEXP, SEXP hssSEXP, SEXP hsxSEXP, SEXP hxxSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type Xm(XmSEXP);
+    Rcpp::traits::input_parameter< NumericMatrix >::type Xs(XsSEXP);
+    Rcpp::traits::input_parameter< NumericMatrix >::type Xx(XxSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type hmm(hmmSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type hms(hmsSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type hmx(hmxSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type hss(hssSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type hsx(hsxSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type hxx(hxxSEXP);
+    rcpp_result_gen = Rcpp::wrap(hess_blocks_cpp(Xm, Xs, Xx, hmm, hms, hmx, hss, hsx, hxx));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_margEVT_nhpp_eval_cpp", (DL_FUNC) &_margEVT_nhpp_eval_cpp, 9},
     {"_margEVT_nhpp_hess_cpp", (DL_FUNC) &_margEVT_nhpp_hess_cpp, 8},
     {"_margEVT_marg_paths_cpp", (DL_FUNC) &_margEVT_marg_paths_cpp, 7},
+    {"_margEVT_psi_cpp", (DL_FUNC) &_margEVT_psi_cpp, 2},
+    {"_margEVT_cd_quadratic_cpp", (DL_FUNC) &_margEVT_cd_quadratic_cpp, 8},
+    {"_margEVT_hess_blocks_cpp", (DL_FUNC) &_margEVT_hess_blocks_cpp, 9},
     {NULL, NULL, 0}
 };
 

@@ -207,8 +207,8 @@ fit_var_generator <- function(fit, data, vars = NULL, period = NULL,
   }
 
   # Seasonal harmonic columns: reuse those in data, otherwise build them.
-  sine <- if (all(paste0("sin", seq_len(n_harmonics)) %in% names(data)))
-    "sin" else "sen"
+  sine <- if (all(paste0("sen", seq_len(n_harmonics)) %in% names(data)))
+    "sen" else "sin"
   harm_names <- names(seasonal_harmonics(1, period, n_harmonics, sine))
   if (!all(harm_names %in% names(data))) {
     harm <- seasonal_harmonics(seq_len(nrow(data)), period, n_harmonics, sine)
